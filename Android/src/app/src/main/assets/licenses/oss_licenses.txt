@@ -1,0 +1,41 @@
+EdgeLink — Open-Source Licenses & Notices
+==========================================
+
+Based on Google AI Edge Gallery (Copyright 2025 Google LLC, Apache License 2.0).
+EdgeLink is an independent project and is not affiliated with or endorsed by Google.
+
+--------------------------------------------------------------------------------
+1. Apache License, Version 2.0
+--------------------------------------------------------------------------------
+The following components and libraries are licensed under the Apache License, Version 2.0:
+
+- Google AI Edge Gallery (upstream base project) — Copyright 2025 Google LLC
+- LiteRT & LiteRT-LM — Copyright Google LLC
+- MediaPipe Tasks (Vision, Text, Audio) — Copyright Google LLC
+- AndroidX / Jetpack Libraries (Core, Activity, Compose, Lifecycle, Navigation, Room, DataStore, Security, Hilt, Work, SplashScreen) — Copyright The Android Open Source Project
+- Material Components & Material 3 for Compose — Copyright The Android Open Source Project
+- Material Symbols & Icons — Copyright Google LLC
+- Kotlin Standard Library, Coroutines, Serialization, Protobuf — Copyright JetBrains s.r.o. and contributors
+- Ktor Server (Netty, SSE, ContentNegotiation, CallLogging, Auth) — Copyright JetBrains s.r.o. and contributors
+- OkHttp / Retrofit / Gson / Coil — Copyright Square, Inc. / Google Inc. / Coil Contributors
+- CommonMark Java — Copyright Atlassian Pty Ltd
+- ML Kit (GenAI / Speech Recognition) — Copyright Google LLC
+
+Apache License 2.0 Summary:
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use these files except in compliance with the License. You may obtain a copy of the License at:
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.
+
+--------------------------------------------------------------------------------
+2. SIL Open Font License, Version 1.1
+--------------------------------------------------------------------------------
+- Nunito Font Family (nunito_regular, nunito_medium, nunito_semibold, nunito_bold)
+Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
+Licensed under the SIL Open Font License, Version 1.1 (http://scripts.sil.org/OFL).
+
+--------------------------------------------------------------------------------
+3. Model Weights & Publisher Licenses
+--------------------------------------------------------------------------------
+AI model files downloaded or imported by the user are licensed separately by their respective publishers (for example, Gemma models are subject to the Gemma Terms of Use: https://ai.google.dev/gemma/terms).
+

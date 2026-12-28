@@ -1,0 +1,31 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+google-services.json
+local.properties
+
+# Logs
+*.log
+
+# Kotlin & Gradle caches
+.kotlin/
+.gradle/
+
+# Local runtime / user data
+trusted_devices.json
+chat_history_cache.json

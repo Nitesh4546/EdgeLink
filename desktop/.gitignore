@@ -1,0 +1,13 @@
+node_modules
+dist
+dist-ssr
+*.local
+.env
+.env.*
+*.log
+trusted_devices.json
+chat_history_cache.json
+src-tauri/target
+src-tauri/gen/schemas
+.DS_Store
+

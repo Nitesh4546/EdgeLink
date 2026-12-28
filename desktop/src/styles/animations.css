@@ -1,0 +1,184 @@
+/* Android-matched opening splash, Home reveal, Task container transform, & stagger */
+
+.splash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--md-background);
+  opacity: 1;
+  transition: opacity 400ms cubic-bezier(0.4, 0, 0.2, 1);
+  pointer-events: auto;
+  will-change: opacity;
+}
+
+.splash-overlay.is-exiting {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash-vector {
+  display: block;
+}
+
+/* HomeScreen entrance choreography (HomeScreen.kt) */
+@keyframes galleryRevealClip {
+  from {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.4;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+
+@keyframes galleryFadeSlideUp16 {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes galleryFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* TaskIcon reveal on Models TaskHeader (TaskIcon.kt) */
+@keyframes taskIconReveal {
+  from {
+    opacity: 0;
+    transform: translateX(40px) rotate(-180deg) scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) rotate(0deg) scale(1);
+  }
+}
+
+.home-animated .home-title-reveal {
+  animation: galleryRevealClip 280ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.home-animated .home-intro-reveal {
+  animation: galleryFadeSlideUp16 260ms cubic-bezier(0.2, 0, 0, 1) 40ms both;
+}
+
+.home-animated .home-section-reveal {
+  animation: galleryFadeSlideUp16 260ms cubic-bezier(0.2, 0, 0, 1) 60ms both;
+}
+
+.home-animated .task-card-stagger {
+  animation: galleryFadeIn 220ms cubic-bezier(0.2, 0, 0, 1)
+    calc(60ms + min(var(--card-index, 0), 8) * 20ms) both;
+}
+
+/* ModelList / TaskHeader entrance choreography (ModelList.kt) */
+.task-header-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-card);
+  background-color: var(--md-surface-container-low);
+}
+
+.task-header-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.task-header-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.task-header-animated .task-header-icon-wrap {
+  animation: taskIconReveal 280ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.task-header-animated .task-header-title-wrap {
+  animation: galleryRevealClip 260ms cubic-bezier(0.2, 0, 0, 1) 50ms both;
+}
+
+.task-header-animated .task-header-desc-wrap {
+  animation: galleryFadeSlideUp16 240ms cubic-bezier(0.2, 0, 0, 1) 80ms both;
+}
+
+.models-stagger .model-card-animated {
+  animation: galleryFadeSlideUp16 220ms cubic-bezier(0.2, 0, 0, 1)
+    calc(var(--model-list-base-delay, 0ms) + min(var(--item-index, 0), 8) * 20ms) both;
+}
+
+/* FLIP Container Transform Ghost Layer (60fps GPU transform + opacity) */
+.screen-stage-wrap {
+  position: relative;
+  min-height: 100%;
+}
+
+.chat-mode .screen-stage-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.screen-transition-stage {
+  will-change: transform, opacity;
+  min-height: 100%;
+}
+
+.chat-mode .screen-transition-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.flip-container-ghost {
+  position: fixed;
+  z-index: 120;
+  pointer-events: none;
+  border-radius: var(--radius-card);
+  background-color: var(--md-surface-container);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+  transform-origin: top left;
+  will-change: transform, opacity;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-overlay,
+  .home-animated .home-title-reveal,
+  .home-animated .home-intro-reveal,
+  .home-animated .home-section-reveal,
+  .home-animated .task-card-stagger,
+  .task-header-animated .task-header-icon-wrap,
+  .task-header-animated .task-header-title-wrap,
+  .task-header-animated .task-header-desc-wrap,
+  .models-stagger .model-card-animated {
+    animation: none !important;
+    transition: none !important;
+  }
+}

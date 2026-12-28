@@ -1,0 +1,256 @@
+/* Local bundled single font family (Android res/font/Nunito) */
+@font-face {
+  font-family: "Nunito";
+  src: url("../assets/fonts/nunito_regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Nunito";
+  src: url("../assets/fonts/nunito_medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Nunito";
+  src: url("../assets/fonts/nunito_semibold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Nunito";
+  src: url("../assets/fonts/nunito_bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Single UI font family (bundled Nunito, OFL 1.1) */
+  --font-sans: "Nunito", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* 3-tier typographic scale */
+  --text-title: 22px;
+  --text-title-lh: 28px;
+  --text-body: 14px;
+  --text-body-lh: 22px;
+  --text-secondary: 12px;
+  --text-secondary-lh: 18px;
+
+  /* 8px spacing grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 32px;
+  --space-6: 48px;
+
+  /* Radii (Material 3) */
+  --radius-card: 24px;
+  --radius-bubble: 24px;
+  --radius-control: 16px;
+  --radius-pill: 9999px;
+
+  /* Layout */
+  --topbar-height: 56px;
+  --rail-width: 72px;
+  --drawer-width: 224px;
+  --chat-column-width: 760px;
+  --container-home: 1080px;
+  --container-content: 960px;
+
+  /* Material 3 Light Color Scheme (Teal-seeded EdgeLink tokens from ui/theme/Color.kt) */
+  --md-primary: #0f766e;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #ccfbf1;
+  --md-on-primary-container: #042f2e;
+  --md-secondary: #0e7490;
+  --md-on-secondary: #ffffff;
+  --md-secondary-container: #cffafe;
+  --md-on-secondary-container: #083344;
+  --md-tertiary: #4338ca;
+  --md-on-tertiary: #ffffff;
+  --md-tertiary-container: #e0e7ff;
+  --md-on-tertiary-container: #1e1b4b;
+  --md-error: #ba1a1a;
+  --md-on-error: #ffffff;
+  --md-error-container: #ffdad6;
+  --md-on-error-container: #410002;
+  --md-background: #f7faf9;
+  --md-on-background: #141d1d;
+  --md-surface: #f7faf9;
+  --md-on-surface: #141d1d;
+  --md-surface-variant: #dce5e3;
+  --md-on-surface-variant: #3f4948;
+  --md-surface-container-lowest: #ffffff;
+  --md-surface-container-low: #f0f5f4;
+  --md-surface-container: #e9f0ef;
+  --md-surface-container-high: #e1eae9;
+  --md-surface-container-highest: #d8e3e2;
+  --md-inverse-surface: #283231;
+  --md-inverse-on-surface: #ebf2f1;
+  --md-outline: #6f7978;
+  --md-outline-variant: #bec8c6;
+  --md-inverse-primary: #5eead4;
+
+  /* Chat & Link tokens */
+  --user-bubble-bg: #ccfbf1;
+  --user-bubble-fg: #042f2e;
+  --link-color: #0f766e;
+
+  /* EdgeLink Task Icon Colors */
+  --badge-red: #0f766e;
+  --badge-green: #047857;
+  --badge-blue: #0e7490;
+  --badge-yellow: #4338ca;
+
+  /* Semantic Status Tokens */
+  --status-ok-bg: #ccfbf1;
+  --status-ok-fg: #042f2e;
+  --status-ok-dot: #0d9488;
+  --status-warn-bg: #fef7e0;
+  --status-warn-fg: #9a4f00;
+  --status-warn-dot: #e37400;
+  --status-err-bg: #ffdad6;
+  --status-err-fg: #410002;
+  --status-err-dot: #ba1a1a;
+
+  /* Highlight.js tokens (light) */
+  --hljs-comment: #5f6b69;
+  --hljs-keyword: #0f766e;
+  --hljs-string: #047857;
+  --hljs-number: #b45309;
+  --hljs-title: #4338ca;
+  --hljs-attr: #0e7490;
+
+  --focus-ring: 0 0 0 2px var(--md-background), 0 0 0 4px var(--md-primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --md-primary: #5eead4;
+    --md-on-primary: #003733;
+    --md-primary-container: #115e59;
+    --md-on-primary-container: #99f6e4;
+    --md-secondary: #67e8f9;
+    --md-on-secondary: #003640;
+    --md-secondary-container: #155e75;
+    --md-on-secondary-container: #cffafe;
+    --md-tertiary: #a5b4fc;
+    --md-on-tertiary: #1e1b4b;
+    --md-tertiary-container: #312e81;
+    --md-on-tertiary-container: #e0e7ff;
+    --md-error: #ffb4ab;
+    --md-on-error: #690005;
+    --md-error-container: #93000a;
+    --md-on-error-container: #ffdad6;
+    --md-background: #0e1414;
+    --md-on-background: #e0e7e6;
+    --md-surface: #0e1414;
+    --md-on-surface: #e0e7e6;
+    --md-surface-variant: #3f4948;
+    --md-on-surface-variant: #bfc8c7;
+    --md-surface-container-lowest: #090f0f;
+    --md-surface-container-low: #141c1c;
+    --md-surface-container: #192222;
+    --md-surface-container-high: #202b2b;
+    --md-surface-container-highest: #283535;
+    --md-inverse-surface: #e0e7e6;
+    --md-inverse-on-surface: #283231;
+    --md-outline: #899392;
+    --md-outline-variant: #3f4948;
+    --md-inverse-primary: #0f766e;
+
+    --user-bubble-bg: #115e59;
+    --user-bubble-fg: #e0e7e6;
+    --link-color: #5eead4;
+
+    --status-ok-bg: #115e59;
+    --status-ok-fg: #99f6e4;
+    --status-ok-dot: #2dd4bf;
+    --status-warn-bg: #554c33;
+    --status-warn-fg: #fcc934;
+    --status-warn-dot: #fcc934;
+    --status-err-bg: #93000a;
+    --status-err-fg: #ffdad6;
+    --status-err-dot: #ffb4ab;
+
+    --hljs-comment: #8ea3a1;
+    --hljs-keyword: #5eead4;
+    --hljs-string: #6ee7b7;
+    --hljs-number: #fcd34d;
+    --hljs-title: #a5b4fc;
+    --hljs-attr: #67e8f9;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --md-primary: #5eead4;
+  --md-on-primary: #003733;
+  --md-primary-container: #115e59;
+  --md-on-primary-container: #99f6e4;
+  --md-secondary: #67e8f9;
+  --md-on-secondary: #003640;
+  --md-secondary-container: #155e75;
+  --md-on-secondary-container: #cffafe;
+  --md-tertiary: #a5b4fc;
+  --md-on-tertiary: #1e1b4b;
+  --md-tertiary-container: #312e81;
+  --md-on-tertiary-container: #e0e7ff;
+  --md-error: #ffb4ab;
+  --md-on-error: #690005;
+  --md-error-container: #93000a;
+  --md-on-error-container: #ffdad6;
+  --md-background: #0e1414;
+  --md-on-background: #e0e7e6;
+  --md-surface: #0e1414;
+  --md-on-surface: #e0e7e6;
+  --md-surface-variant: #3f4948;
+  --md-on-surface-variant: #bfc8c7;
+  --md-surface-container-lowest: #090f0f;
+  --md-surface-container-low: #141c1c;
+  --md-surface-container: #192222;
+  --md-surface-container-high: #202b2b;
+  --md-surface-container-highest: #283535;
+  --md-inverse-surface: #e0e7e6;
+  --md-inverse-on-surface: #283231;
+  --md-outline: #899392;
+  --md-outline-variant: #3f4948;
+  --md-inverse-primary: #0f766e;
+
+  --user-bubble-bg: #115e59;
+  --user-bubble-fg: #e0e7e6;
+  --link-color: #5eead4;
+
+  --status-ok-bg: #115e59;
+  --status-ok-fg: #99f6e4;
+  --status-ok-dot: #2dd4bf;
+  --status-warn-bg: #554c33;
+  --status-warn-fg: #fcc934;
+  --status-warn-dot: #fcc934;
+  --status-err-bg: #93000a;
+  --status-err-fg: #ffdad6;
+  --status-err-dot: #ffb4ab;
+
+  --hljs-comment: #8ea3a1;
+  --hljs-keyword: #5eead4;
+  --hljs-string: #6ee7b7;
+  --hljs-number: #fcd34d;
+  --hljs-title: #a5b4fc;
+  --hljs-attr: #67e8f9;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
