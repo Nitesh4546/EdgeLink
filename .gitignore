@@ -29,3 +29,6 @@ local.properties
 # Local runtime / user data
 trusted_devices.json
 chat_history_cache.json
+
+# Wiki
+wiki/
