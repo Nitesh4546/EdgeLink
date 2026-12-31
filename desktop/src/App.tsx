@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { HardDrive, Home, Info, Menu, MessageSquare, Moon, Sun, Usb } from "lucide-react";
 import { EdgeLinkLogoMark } from "./components/Icons";
 import { SplashOverlay, shouldSkipSplash } from "./components/SplashOverlay";
 import { AboutScreen } from "./screens/AboutScreen";
-import { ChatScreen } from "./screens/ChatScreen";
 import { ConnectionScreen } from "./screens/ConnectionScreen";
 import { HomeScreen } from "./screens/HomeScreen";
 import { ModelsScreen } from "./screens/ModelsScreen";
@@ -29,6 +28,8 @@ import type {
 } from "./types";
 
 type ScreenId = "connection" | "home" | "models" | "chat" | "about";
+
+const ChatScreen = lazy(() => import("./screens/ChatScreen").then((module) => ({ default: module.ChatScreen })));
 
 const SCREEN_ORDER: Record<ScreenId, number> = {
   connection: 0,
@@ -287,7 +288,6 @@ export default function App() {
 
   useEffect(() => {
     void loadSnapshot();
-    void refreshCachedChats();
     if (!isTauriRuntime()) return;
     const unlistenState = listen<ConnectionSnapshot>(
       "connection-state-changed",
@@ -391,7 +391,7 @@ export default function App() {
       void unlistenProgress.then((unlisten) => unlisten());
       void unlistenChatStream.then((unlisten) => unlisten());
     };
-  }, [loadSnapshot, openModelLicensePage, refreshCachedChats, refreshRuntime, syncChatsFromPhone]);
+  }, [loadSnapshot, openModelLicensePage, refreshRuntime, syncChatsFromPhone]);
 
   // Reset the "Always allow" checkbox whenever a new pairing request appears.
   const pendingRequestId = snapshot?.pendingPairing?.requestId ?? null;
@@ -399,11 +399,10 @@ export default function App() {
     setAlwaysAllowChecked(false);
   }, [pendingRequestId]);
 
-  // Sync tasks, models, and runtime state on connect; clear on disconnect; poll while paired.
-  const phase = snapshot?.phase;
+  const isConnected = snapshot?.phase === "connected";
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    if (phase !== "connected") {
+    if (!isConnected) {
       setTasksData(null);
       setModelsData(null);
       setRuntimeState(null);
@@ -418,14 +417,10 @@ export default function App() {
     void refreshModels(false);
     void syncChatsFromPhone();
 
-    const timer = window.setInterval(() => {
-      void invoke("fetch_device_status").catch(() => {
-        // Backend updates snapshot on 401 or connection error.
-      });
-      void refreshRuntime();
-    }, 5000);
+    // Rust already polls /api/status and emits connection snapshots.
+    const timer = window.setInterval(() => { void refreshRuntime(); }, 5000);
     return () => window.clearInterval(timer);
-  }, [phase, refreshTasks, refreshModels, refreshRuntime, refreshCachedChats, syncChatsFromPhone]);
+  }, [isConnected, refreshTasks, refreshModels, refreshRuntime, refreshCachedChats, syncChatsFromPhone]);
 
   const handleRefreshAdb = async () => {
     if (!isTauriRuntime()) return;
@@ -1062,27 +1057,29 @@ export default function App() {
                 />
               )}
               {activeScreen === "chat" && (
-                <ChatScreen
-                  snapshot={snapshot}
-                  runtimeState={runtimeState}
-                  pendingRuntimeOp={pendingRuntimeOp}
-                  onRefreshCachedChats={refreshCachedChats}
-                  onSyncChats={syncChatsFromPhone}
-                  onNavigateToModels={() => navigateToScreen("models")}
-                  onRefreshRuntime={refreshRuntime}
-                  onLoadChatModel={(modelName, taskId, nextMaxTokens) =>
-                    handleLoadModel(modelName, taskId, false, nextMaxTokens)
-                  }
-                  onReloadModelWithMaxTokens={async (nextMaxTokens) => {
-                    if (!runtimeState?.modelName) return false;
-                    return handleLoadModel(
-                      runtimeState.modelName,
-                      runtimeState.taskId ?? undefined,
-                      false,
-                      nextMaxTokens,
-                    );
-                  }}
-                />
+                <Suspense fallback={null}>
+                  <ChatScreen
+                    snapshot={snapshot}
+                    runtimeState={runtimeState}
+                    pendingRuntimeOp={pendingRuntimeOp}
+                    onRefreshCachedChats={refreshCachedChats}
+                    onSyncChats={syncChatsFromPhone}
+                    onNavigateToModels={() => navigateToScreen("models")}
+                    onRefreshRuntime={refreshRuntime}
+                    onLoadChatModel={(modelName, taskId, nextMaxTokens) =>
+                      handleLoadModel(modelName, taskId, false, nextMaxTokens)
+                    }
+                    onReloadModelWithMaxTokens={async (nextMaxTokens) => {
+                      if (!runtimeState?.modelName) return false;
+                      return handleLoadModel(
+                        runtimeState.modelName,
+                        runtimeState.taskId ?? undefined,
+                        false,
+                        nextMaxTokens,
+                      );
+                    }}
+                  />
+                </Suspense>
               )}
               {activeScreen === "about" && <AboutScreen />}
             </div>

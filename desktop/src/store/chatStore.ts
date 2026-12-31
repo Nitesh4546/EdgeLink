@@ -6,7 +6,7 @@ import type {
   ChatStreamUiEvent,
   ChatSummaryDto,
 } from "../types";
-import { extractThinkingAndCleanText } from "../utils/markdown";
+import { extractThinkingAndCleanText } from "../utils/modelOutput";
 
 export interface ChatInlineError {
   title: string;
@@ -35,8 +35,6 @@ export interface ActiveStreamState {
   assistantMsgId: string;
   prompt: string;
   hasFirstChunk: boolean;
-  textBuffer: string;
-  thinkingBuffer: string;
 }
 
 export interface ChatSettingsState {
@@ -262,6 +260,8 @@ export class ChatStore {
   private listeners = new Set<() => void>();
   private pendingLocalIds = new Set<string>();
   private lastLoadedMaxTokens: number | null = null;
+  private streamText = "";
+  private streamThinking = "";
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -275,6 +275,10 @@ export class ChatStore {
   private setState(updater: (prev: ChatStoreState) => ChatStoreState): void {
     const next = updater(this.state);
     if (next !== this.state) {
+      if (next.activeStream?.streamId !== this.state.activeStream?.streamId) {
+        this.streamText = "";
+        this.streamThinking = "";
+      }
       this.state = next;
       for (const listener of this.listeners) {
         listener();
@@ -285,6 +289,8 @@ export class ChatStore {
   resetForTest(): void {
     this.pendingLocalIds.clear();
     this.lastLoadedMaxTokens = null;
+    this.streamText = "";
+    this.streamThinking = "";
     this.state = createInitialState();
     for (const listener of this.listeners) {
       listener();
@@ -491,8 +497,6 @@ export class ChatStore {
           assistantMsgId,
           prompt: params.prompt,
           hasFirstChunk: false,
-          textBuffer: "",
-          thinkingBuffer: "",
         },
       };
     });
@@ -552,8 +556,6 @@ export class ChatStore {
           assistantMsgId: params.assistantMsgId,
           prompt: params.prompt,
           hasFirstChunk: false,
-          textBuffer: "",
-          thinkingBuffer: "",
         },
       };
     });
@@ -686,32 +688,20 @@ export class ChatStore {
     }
 
     if (payload.kind === "token") {
+      // While streaming, the screen shows only the generation stage. Keep fragments private.
+      this.streamText += payload.token;
+      this.streamThinking += payload.thinking ?? "";
+      if (active.hasFirstChunk) return { kind: "token" };
+
       this.setState((prev) => {
-        const cur = prev.activeStream;
-        if (!cur || cur.streamId !== payload.streamId) return prev;
-        const nextText = cur.textBuffer + payload.token;
-        const nextThinking = payload.thinking
-          ? cur.thinkingBuffer + payload.thinking
-          : cur.thinkingBuffer;
-        const nextStream: ActiveStreamState = {
-          ...cur,
-          textBuffer: nextText,
-          thinkingBuffer: nextThinking,
-          hasFirstChunk: true,
-        };
-
-        if (cur.hasFirstChunk) {
-          return { ...prev, activeStream: nextStream };
-        }
-
-        const key = cur.chatId ?? cur.chatKey;
+        const key = active.chatId ?? active.chatKey;
         const msgs = key === DRAFT_KEY ? prev.draftMessages : prev.messagesByChatId[key] ?? [];
         const updatedMsgs = msgs.map((m) =>
-          m.id === cur.assistantMsgId ? { ...m, streamStage: "thinking" as const } : m,
+          m.id === active.assistantMsgId ? { ...m, streamStage: "thinking" as const } : m,
         );
         return {
           ...prev,
-          activeStream: nextStream,
+          activeStream: { ...active, hasFirstChunk: true },
           draftMessages: key === DRAFT_KEY ? updatedMsgs : prev.draftMessages,
           messagesByChatId:
             key === DRAFT_KEY
@@ -730,10 +720,10 @@ export class ChatStore {
         if (!cur || cur.streamId !== payload.streamId) return prev;
         const targetId = info.chatId || cur.chatId || cur.chatKey;
         resolvedId = targetId !== DRAFT_KEY ? targetId : undefined;
-        const rawFinal = info.finalResponse || cur.textBuffer;
+        const rawFinal = info.finalResponse || this.streamText;
         const cleaned = extractThinkingAndCleanText(
           rawFinal,
-          info.thinking ?? (cur.thinkingBuffer || null),
+          info.thinking ?? (this.streamThinking || null),
         );
 
         const prevMsgs =
@@ -819,8 +809,8 @@ export class ChatStore {
         const cur = prev.activeStream;
         if (!cur || cur.streamId !== payload.streamId) return prev;
         const cleaned = extractThinkingAndCleanText(
-          cur.textBuffer,
-          cur.thinkingBuffer || null,
+          this.streamText,
+          this.streamThinking || null,
         );
         const targetId = cur.chatId ?? cur.chatKey;
         const prevMsgs =

@@ -68,8 +68,6 @@ describe("ChatStore", () => {
       thinking: "Planning divide and conquer",
     });
 
-    const midSnap = store.getSnapshot();
-    expect(midSnap.activeStream?.textBuffer).toBe("```rust\nfn sort() {}\n```");
     expect(store.getActiveMessages()[1].streamStage).toBe("thinking");
 
     const doneRes = store.handleStreamEvent(
@@ -78,8 +76,8 @@ describe("ChatStore", () => {
         streamId: turn.streamId,
         info: {
           chatId: turn.chatId,
-          finalResponse: "```rust\nfn sort() {}\n```",
-          thinking: "Planning divide and conquer",
+          finalResponse: "",
+          thinking: null,
           durationMs: 900,
           ttftMs: 180,
           chunkCount: 2,

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import "katex/dist/katex.min.css";
+import "../styles/markdown.css";
 import {
   ArrowDown,
   RotateCcw,
@@ -279,7 +281,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     if (followingBottomRef.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages, activeStream?.textBuffer, isEmpty]);
+  }, [messages, isEmpty]);
 
   // Track content height changes during markdown reveal & streaming via ResizeObserver
   useEffect(() => {
