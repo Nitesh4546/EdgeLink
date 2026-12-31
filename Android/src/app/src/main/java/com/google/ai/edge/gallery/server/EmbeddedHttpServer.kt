@@ -605,7 +605,7 @@ constructor(
                   ),
                 )
               is StartChatOutcome.StreamReady -> {
-                streamChatTurn(call, outcome.events)
+                streamChatTurn(call, outcome)
               }
             }
           }
@@ -997,7 +997,7 @@ constructor(
             estimatedPromptTokens = estimatedPromptTokens,
             maxCompletionTokens = requestedMaxCompletionTokens,
             includeUsage = req.streamOptions?.includeUsage == true,
-            events = outcome.events,
+            turn = outcome,
           )
         } else {
           handleOpenAiNonStreaming(
@@ -1006,7 +1006,7 @@ constructor(
             createdSec = createdSec,
             estimatedPromptTokens = estimatedPromptTokens,
             maxCompletionTokens = requestedMaxCompletionTokens,
-            events = outcome.events,
+            turn = outcome,
           )
         }
       }
@@ -1095,7 +1095,7 @@ constructor(
     createdSec: Long,
     estimatedPromptTokens: Int,
     maxCompletionTokens: Int?,
-    events: kotlinx.coroutines.flow.Flow<ChatTurnEvent>,
+    turn: StartChatOutcome.StreamReady,
   ) {
     var resolvedModel = "unknown"
     var finalText = ""
@@ -1105,7 +1105,7 @@ constructor(
     val fallbackBuffer = StringBuilder()
 
     try {
-      events.collect { event ->
+      turn.events.collect { event ->
         when (event) {
           is ChatTurnEvent.Started -> resolvedModel = event.info.modelName
           is ChatTurnEvent.Token -> {
@@ -1116,7 +1116,7 @@ constructor(
                 runtimeCoordinator.estimatePromptTokens(fallbackBuffer.toString()) >= maxCompletionTokens
             ) {
               hitLengthLimit = true
-              runtimeCoordinator.cancelActiveTurnOnDisconnect()
+              turn.cancel()
             }
           }
           is ChatTurnEvent.Done -> {
@@ -1127,7 +1127,7 @@ constructor(
         }
       }
     } catch (e: CancellationException) {
-      runtimeCoordinator.cancelActiveTurnOnDisconnect()
+      turn.cancel()
       throw e
     }
 
@@ -1176,12 +1176,12 @@ constructor(
     estimatedPromptTokens: Int,
     maxCompletionTokens: Int?,
     includeUsage: Boolean,
-    events: kotlinx.coroutines.flow.Flow<ChatTurnEvent>,
+    turn: StartChatOutcome.StreamReady,
   ) {
     var resolvedModel = "unknown"
     var hitLengthLimit = false
     val streamedBuffer = StringBuilder()
-    streamEventsWithDisconnectGuard(call, events) { channel, writeMutex, event ->
+    streamEventsWithDisconnectGuard(call, turn) { channel, writeMutex, event ->
       when (event) {
         is ChatTurnEvent.Started -> {
           resolvedModel = event.info.modelName
@@ -1222,7 +1222,7 @@ constructor(
                 runtimeCoordinator.estimatePromptTokens(streamedBuffer.toString()) >= maxCompletionTokens
             ) {
               hitLengthLimit = true
-              runtimeCoordinator.cancelActiveTurnOnDisconnect()
+              turn.cancel()
             }
           }
         }
@@ -1298,9 +1298,9 @@ constructor(
 
   private suspend fun streamChatTurn(
     call: ApplicationCall,
-    events: kotlinx.coroutines.flow.Flow<ChatTurnEvent>,
+    turn: StartChatOutcome.StreamReady,
   ) {
-    streamEventsWithDisconnectGuard(call, events) { channel, writeMutex, event ->
+    streamEventsWithDisconnectGuard(call, turn) { channel, writeMutex, event ->
       when (event) {
         is ChatTurnEvent.Started ->
           writeSseEventToChannel(channel, writeMutex, "start", json.encodeToString(event.info))
@@ -1321,12 +1321,13 @@ constructor(
 
   private suspend fun streamEventsWithDisconnectGuard(
     call: ApplicationCall,
-    events: kotlinx.coroutines.flow.Flow<ChatTurnEvent>,
+    turn: StartChatOutcome.StreamReady,
     emitEvent: suspend (ByteWriteChannel, Mutex, ChatTurnEvent) -> Unit,
   ) {
     call.response.header(HttpHeaders.CacheControl, "no-cache")
     call.response.header(HttpHeaders.Connection, "keep-alive")
     call.response.header("X-Accel-Buffering", "no")
+    val authorization = call.request.headers[HttpHeaders.Authorization]
 
     var streamCompleted = false
     try {
@@ -1336,9 +1337,8 @@ constructor(
         coroutineScope {
           val pairingWatcherJob =
             launch {
-              sessionManager.pairingState.collect { state ->
-                if (state !is PairingState.Paired) {
-                  runtimeCoordinator.cancelActiveTurnOnDisconnect()
+              sessionManager.pairingState.collect {
+                if (!sessionManager.validateAuthorizationHeader(authorization)) {
                   this@coroutineScope.cancel("Session unpaired")
                 }
               }
@@ -1348,6 +1348,10 @@ constructor(
             launch {
               while (isActive) {
                 delay(CHAT_SSE_HEARTBEAT_MS)
+                if (!sessionManager.validateAuthorizationHeader(authorization)) {
+                  this@coroutineScope.cancel("Session unpaired")
+                  break
+                }
                 try {
                   writeMutex.withLock {
                     if (channel.isClosedForWrite) {
@@ -1358,14 +1362,13 @@ constructor(
                   }
                 } catch (t: Throwable) {
                   if (t is CancellationException) throw t
-                  runtimeCoordinator.cancelActiveTurnOnDisconnect()
                   throw IOException("Chat SSE client disconnected: ${t.message}", t)
                 }
               }
             }
 
           try {
-            events.collect { event -> emitEvent(channel, writeMutex, event) }
+            turn.events.collect { event -> emitEvent(channel, writeMutex, event) }
             streamCompleted = true
           } finally {
             pairingWatcherJob.cancel()
@@ -1374,13 +1377,12 @@ constructor(
         }
       }
     } catch (_: CancellationException) {
-      runtimeCoordinator.cancelActiveTurnOnDisconnect()
+      // Client or pairing session ended. Only cancel this request's turn below.
     } catch (e: Throwable) {
       Log.d(TAG, "Chat SSE stream closed: ${e.message}")
-      runtimeCoordinator.cancelActiveTurnOnDisconnect()
     } finally {
       if (!streamCompleted) {
-        runtimeCoordinator.cancelActiveTurnOnDisconnect()
+        turn.cancel()
       }
     }
   }

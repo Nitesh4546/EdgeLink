@@ -159,7 +159,7 @@ impl SharedState {
     }
 
     pub fn notify_session_token(&self, token: Option<String>) {
-        let _ = self.session_tx.send(token);
+        let _ = self.session_tx.send_replace(token);
     }
 
     pub fn subscribe_chat_stop(&self) -> watch::Receiver<u64> {

@@ -7,7 +7,7 @@ use crate::models::{
     ModelsResponse, SetHfTokenRequest, StartDownloadRequest, TasksResponse,
     UnloadModelResponse, UpdateChatRequest,
 };
-use crate::state::SharedState;
+use crate::state::{RuntimeState, SharedState};
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -19,20 +19,33 @@ use tauri::AppHandle;
 
 pub const PHONE_API_BASE: &str = "http://127.0.0.1:8080";
 
-pub async fn handle_unauthorized(state: &Arc<SharedState>, app: &AppHandle) -> String {
-    let snapshot = {
+fn mark_session_unauthorized(guard: &mut RuntimeState, used_token: &str) -> bool {
+    if guard.session_token.as_deref() != Some(used_token) {
+        return false;
+    }
+    guard.session_token = None;
+    guard.last_status = None;
+    guard.connected_device = None;
+    guard.phase = ConnectionPhase::StaleToken;
+    guard.last_error = Some(
+        "Session token was rejected (HTTP 401). Waiting for phone to re-pair.".to_string(),
+    );
+    true
+}
+
+pub async fn handle_unauthorized(state: &Arc<SharedState>, app: &AppHandle, used_token: &str) -> String {
+    let maybe_snapshot = {
         let mut guard = state.inner.lock().await;
-        guard.session_token = None;
-        guard.last_status = None;
-        guard.connected_device = None;
-        guard.phase = ConnectionPhase::StaleToken;
-        guard.last_error = Some(
-            "Session token was rejected (HTTP 401). Waiting for phone to re-pair.".to_string(),
-        );
-        state.notify_session_token(None);
-        state.build_snapshot(&guard)
+        if mark_session_unauthorized(&mut guard, used_token) {
+            state.notify_session_token(None);
+            Some(state.build_snapshot(&guard))
+        } else {
+            None
+        }
     };
-    state.emit_snapshot(app, &snapshot);
+    if let Some(snapshot) = maybe_snapshot {
+        state.emit_snapshot(app, &snapshot);
+    }
     "Unauthorized (HTTP 401): stale or cleared session token".to_string()
 }
 
@@ -184,7 +197,7 @@ where
     .await
 }
 
-async fn authed_json_with_token<T, B>(
+pub(crate) async fn authed_json_with_token<T, B>(
     client: &reqwest::Client,
     state: &Arc<SharedState>,
     app: &AppHandle,
@@ -218,7 +231,7 @@ where
 
     let status_code = response.status();
     if status_code == StatusCode::UNAUTHORIZED {
-        return Err(handle_unauthorized(state, app).await);
+        return Err(handle_unauthorized(state, app, token).await);
     }
 
     if !status_code.is_success() {
@@ -356,7 +369,7 @@ pub fn spawn_health_probe(state: Arc<SharedState>, app: AppHandle) {
             match probe_res {
                 Ok(resp) if resp.status() == StatusCode::UNAUTHORIZED => {
                     consecutive_failures = 0;
-                    let _ = handle_unauthorized(&state, &app).await;
+                    let _ = handle_unauthorized(&state, &app, &token).await;
                 }
                 Ok(resp) if resp.status().is_success() => {
                     consecutive_failures = 0;
@@ -949,6 +962,24 @@ mod tests {
     use crate::chat_history::ChatHistoryCache;
     use crate::models::ChatSettings;
     use std::{fs, future::ready};
+
+    #[tokio::test]
+    async fn stale_unauthorized_response_does_not_clear_repaired_session() {
+        let dir = std::env::temp_dir().join(SharedState::generate_random_hex(12));
+        let state = SharedState::new(dir.clone(), dir);
+        let mut session = state.inner.lock().await;
+        session.phase = ConnectionPhase::Connected;
+        session.session_token = Some("replacement-token".into());
+
+        assert!(!mark_session_unauthorized(&mut session, "old-token"));
+        assert_eq!(session.session_token.as_deref(), Some("replacement-token"));
+        assert_eq!(session.phase, ConnectionPhase::Connected);
+        assert!(session.last_error.is_none());
+
+        assert!(mark_session_unauthorized(&mut session, "replacement-token"));
+        assert!(session.session_token.is_none());
+        assert_eq!(session.phase, ConnectionPhase::StaleToken);
+    }
 
     fn chat_summary(index: usize) -> ChatSummary {
         ChatSummary {

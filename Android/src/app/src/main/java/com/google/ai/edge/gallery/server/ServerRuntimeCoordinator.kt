@@ -148,7 +148,7 @@ sealed interface ChatTurnEvent {
 }
 
 sealed interface StartChatOutcome {
-  data class StreamReady(val events: Flow<ChatTurnEvent>) : StartChatOutcome
+  data class StreamReady(val events: Flow<ChatTurnEvent>, val cancel: () -> Unit) : StartChatOutcome
 
   data class InvalidRequest(val message: String) : StartChatOutcome
 
@@ -1246,7 +1246,7 @@ internal constructor(
         persistToHistory = persistToHistory,
       )
 
-      StartChatOutcome.StreamReady(turnState.eventChannel.consumeAsFlow())
+      StartChatOutcome.StreamReady(turnState.eventChannel.consumeAsFlow()) { interruptTurn(turnState) }
     }
   }
 
@@ -1275,11 +1275,6 @@ internal constructor(
         message = "Stop requested for '${activeTurn.model.name}', but native inference is still finishing.",
       )
     }
-  }
-
-  fun cancelActiveTurnOnDisconnect() {
-    val activeTurn = activeTurnRef.get() ?: return
-    interruptTurn(activeTurn)
   }
 
   suspend fun resetConversation(request: ResetConversationRequest): ResetChatOutcome =
@@ -1429,17 +1424,18 @@ internal constructor(
   }
 
   private fun interruptTurn(turn: ActiveTurnState) {
-    if (!turn.cancelled.compareAndSet(false, true)) {
-      return
-    }
-    try {
-      if (turn.taskId == BuiltInTaskId.LLM_PROMPT_LAB) {
-        adapter.interruptPromptLab(turn.model)
-      } else {
-        adapter.interruptChat()
+    // Native interrupt is shared by turns. Keep it ordered with this turn releasing ownership.
+    synchronized(turn) {
+      if (activeTurnRef.get() !== turn || !turn.cancelled.compareAndSet(false, true)) return
+      try {
+        if (turn.taskId == BuiltInTaskId.LLM_PROMPT_LAB) {
+          adapter.interruptPromptLab(turn.model)
+        } else {
+          adapter.interruptChat()
+        }
+      } catch (t: Throwable) {
+        safeLogWarn("Failed to interrupt active turn: ${t.message}")
       }
-    } catch (t: Throwable) {
-      safeLogWarn("Failed to interrupt active turn: ${t.message}")
     }
   }
 
@@ -1949,7 +1945,7 @@ internal constructor(
             stopped = true,
           )
         }
-        activeTurnRef.compareAndSet(turnState, null)
+        synchronized(turnState) { activeTurnRef.compareAndSet(turnState, null) }
         turnState.done.complete(Unit)
         turnState.eventChannel.close()
         if (!serviceActive.get()) {

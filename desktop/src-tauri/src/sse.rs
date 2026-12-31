@@ -191,7 +191,7 @@ async fn consume_sse_stream(
 
     let status = response.status();
     if status == StatusCode::UNAUTHORIZED {
-        let _ = handle_unauthorized(state, app).await;
+        let _ = handle_unauthorized(state, app, token).await;
         return StreamExit::Unauthorized;
     }
     if !status.is_success() {

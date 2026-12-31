@@ -1,5 +1,6 @@
 use crate::api_client::{
-    authed_json, ensure_session_token, format_http_error, handle_unauthorized, PHONE_API_BASE,
+    authed_json, authed_json_with_token, ensure_session_token, format_http_error,
+    handle_unauthorized, PHONE_API_BASE,
 };
 use crate::models::{
     ApiErrorResponse, ChatRequest, ChatSettings, ChatStreamDoneDto, ChatStreamStartDto,
@@ -11,8 +12,17 @@ use crate::state::SharedState;
 use reqwest::{Method, StatusCode};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
+use tokio::sync::watch;
 
 pub const EVENT_CHAT_STREAM: &str = "chat-stream-event";
+
+async fn wait_for_session_end(session: &mut watch::Receiver<Option<String>>, token: &str) {
+    while session.borrow_and_update().as_deref() == Some(token) {
+        if session.changed().await.is_err() {
+            break;
+        }
+    }
+}
 
 pub async fn start_chat_stream_internal(
     state: &Arc<SharedState>,
@@ -21,24 +31,33 @@ pub async fn start_chat_stream_internal(
     request: ChatRequest,
 ) -> Result<StartChatStreamAck, String> {
     let token = ensure_session_token(state, app).await?;
+    let mut session_rx = state.subscribe_session();
     let stream_id = stream_id
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| SharedState::generate_random_hex(12));
 
     let url = format!("{PHONE_API_BASE}/api/chat");
-    let response = state
+    let start_request = state
         .inference_client
         .post(&url)
         .bearer_auth(&token)
         .json(&request)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to reach phone API at {PHONE_API_BASE}/api/chat: {e}"))?;
+        .send();
+    let response = tokio::select! {
+        biased;
+        _ = wait_for_session_end(&mut session_rx, &token) => {
+            return Err("USB pairing session ended before generation started.".to_string());
+        }
+        result = start_request => result.map_err(|e| {
+            state.notify_health_probe();
+            format!("Failed to reach phone API at {PHONE_API_BASE}/api/chat: {e}")
+        })?,
+    };
 
     let status_code = response.status();
     if status_code == StatusCode::UNAUTHORIZED {
-        return Err(handle_unauthorized(state, app).await);
+        return Err(handle_unauthorized(state, app, &token).await);
     }
     if !status_code.is_success() {
         let body = response.text().await.unwrap_or_default();
@@ -50,7 +69,9 @@ pub async fn start_chat_stream_internal(
     let stream_id_clone = stream_id.clone();
 
     tauri::async_runtime::spawn(async move {
-        consume_chat_sse_stream(state_clone, app_clone, stream_id_clone, request, response).await;
+        consume_chat_sse_stream(
+            state_clone, app_clone, stream_id_clone, request, response, session_rx, token,
+        ).await;
     });
 
     Ok(StartChatStreamAck { stream_id })
@@ -60,11 +81,14 @@ pub async fn stop_chat_internal(
     state: &Arc<SharedState>,
     app: &AppHandle,
 ) -> Result<StopChatResponse, String> {
-    let res =
-        authed_json::<StopChatResponse, ()>(state, app, Method::POST, "/api/chat/stop", None, false)
-            .await;
-    // Close active SSE consumer stream explicitly in case phone stop finished asynchronously.
-    state.notify_chat_stop();
+    let token = ensure_session_token(state, app).await?;
+    let res = authed_json_with_token::<StopChatResponse, ()>(
+        &state.http_client, state, app, &token, Method::POST, "/api/chat/stop", None, false,
+    ).await;
+    // A delayed stop response belongs to the session that sent it.
+    if state.inner.lock().await.session_token.as_deref() == Some(token.as_str()) {
+        state.notify_chat_stop();
+    }
     res
 }
 
@@ -90,9 +114,10 @@ async fn consume_chat_sse_stream(
     stream_id: String,
     request: ChatRequest,
     mut response: reqwest::Response,
+    mut session_rx: watch::Receiver<Option<String>>,
+    token: String,
 ) {
     let mut shutdown_rx = state.subscribe_shutdown();
-    let mut session_rx = state.subscribe_session();
     let mut chat_stop_rx = state.subscribe_chat_stop();
     let mut decoder = Utf8SseStreamDecoder::default();
     let mut terminal_emitted = false;
@@ -116,6 +141,7 @@ async fn consume_chat_sse_stream(
         }
 
         let next = tokio::select! {
+            biased;
             changed = shutdown_rx.changed() => {
                 if changed.is_err() || *shutdown_rx.borrow() {
                     ChunkOrControl::Interrupted("shutdown".to_string(), "Desktop application shutting down.".to_string())
@@ -123,12 +149,8 @@ async fn consume_chat_sse_stream(
                     continue;
                 }
             }
-            changed = session_rx.changed() => {
-                if changed.is_err() || session_rx.borrow().is_none() {
-                    ChunkOrControl::Interrupted("usb_disconnected".to_string(), "USB pairing session ended before generation finished.".to_string())
-                } else {
-                    continue;
-                }
+            _ = wait_for_session_end(&mut session_rx, &token) => {
+                ChunkOrControl::Interrupted("usb_disconnected".to_string(), "USB pairing session ended before generation finished.".to_string())
             }
             changed = chat_stop_rx.changed() => {
                 if changed.is_ok() {
@@ -365,6 +387,23 @@ pub fn decode_chat_sse_frame(stream_id: &str, frame: SseFrame) -> Option<ChatStr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn rapid_repair_ends_old_stream_even_if_disconnect_was_not_observed() {
+        let (sender, mut old_stream) = watch::channel(Some("old-token".to_string()));
+        sender.send_replace(None);
+        sender.send_replace(Some("new-token".to_string()));
+        let mut late_stream = sender.subscribe();
+
+        for session in [&mut old_stream, &mut late_stream] {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                wait_for_session_end(session, "old-token"),
+            )
+            .await
+            .expect("the old stream should end when its token is replaced");
+        }
+    }
 
     #[test]
     fn decodes_chat_sse_events_and_split_utf8() {

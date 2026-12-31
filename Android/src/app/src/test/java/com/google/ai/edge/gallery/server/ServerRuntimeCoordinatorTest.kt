@@ -811,8 +811,9 @@ class ServerRuntimeCoordinatorTest {
     val collectorJob =
       launch {
         // Take Started + first Token then disconnect collector
-        (chatOutcome as StartChatOutcome.StreamReady).events.take(2).toList()
-        coordinator.cancelActiveTurnOnDisconnect()
+        val stream = chatOutcome as StartChatOutcome.StreamReady
+        stream.events.take(2).toList()
+        stream.cancel()
       }
     collectorJob.join()
     delay(30L)
@@ -914,9 +915,10 @@ class ServerRuntimeCoordinatorTest {
           )
         )
       assertTrue(outcome is StartChatOutcome.StreamReady)
-      val collector = async { (outcome as StartChatOutcome.StreamReady).events.toList() }
+      val stream = outcome as StartChatOutcome.StreamReady
+      val collector = async { stream.events.toList() }
       delay(110L)
-      coordinator.cancelActiveTurnOnDisconnect()
+      stream.cancel()
       val events = collector.await()
       val started = events.filterIsInstance<ChatTurnEvent.Started>().single()
       assertTrue(started.info.chatId.isNotEmpty())
@@ -1034,7 +1036,7 @@ class ServerRuntimeCoordinatorTest {
     assertTrue(coordinator.startChatTurn(ChatRequest(prompt = "Overlap")) is StartChatOutcome.Conflict)
 
     // Trigger disconnect cancel, then release native gate 200ms later while startChatTurn waits.
-    coordinator.cancelActiveTurnOnDisconnect()
+    (turn1 as StartChatOutcome.StreamReady).cancel()
     launch {
       delay(200L)
       gate.complete(Unit)
@@ -1044,6 +1046,29 @@ class ServerRuntimeCoordinatorTest {
     assertTrue(turn2 is StartChatOutcome.StreamReady)
     assertTrue((turn2 as StartChatOutcome.StreamReady).events.toList().any { it is ChatTurnEvent.Done })
     job1.await()
+  }
+
+  @Test
+  fun lateDisconnectFromOldStreamDoesNotCancelNewTurn(): Unit = runBlocking {
+    val model = sampleModel("ModelA")
+    val adapter = FakeAdapter(mapOf(model.name to CatalogModelEntry(model, listOf(BuiltInTaskId.LLM_CHAT))))
+    val coordinator = ServerRuntimeCoordinator(adapter = adapter)
+    assertTrue(coordinator.loadModel(model.name, LoadModelRequest()) is LoadModelOutcome.Success)
+
+    val old = coordinator.startChatTurn(ChatRequest(prompt = "Before reconnect")) as StartChatOutcome.StreamReady
+    assertTrue(old.events.toList().last() is ChatTurnEvent.Done)
+
+    val gate = CompletableDeferred<Unit>()
+    adapter.hungNativeTurnGate = gate
+    val current = coordinator.startChatTurn(ChatRequest(prompt = "After reconnect")) as StartChatOutcome.StreamReady
+    try {
+      old.cancel()
+      assertEquals(0, adapter.interruptChatCount)
+    } finally {
+      gate.complete(Unit)
+    }
+    val done = withTimeout(5_000L) { current.events.toList().last() } as ChatTurnEvent.Done
+    assertFalse(done.info.cancelled)
   }
 
   @Test
