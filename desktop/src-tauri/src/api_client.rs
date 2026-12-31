@@ -1,3 +1,4 @@
+use crate::chat_history::PendingChatEdit;
 use crate::models::{
     ApiErrorResponse, ChatDetailResponse, ChatListResponse, ChatRecord, ChatSummary,
     ClearChatsResponse, ConnectionPhase, CreateChatRequest, DeleteChatResponse,
@@ -10,7 +11,7 @@ use crate::state::SharedState;
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -643,6 +644,29 @@ where
     authed_json_with_token(&state.http_client, state, app, token, method, path, body, false).await
 }
 
+async fn replay_chat_edits<F>(
+    chats: &mut [ChatSummary],
+    pending: &HashMap<String, PendingChatEdit>,
+    mut send_patch: impl FnMut(String, UpdateChatRequest) -> F,
+) where
+    F: Future<Output = Result<ChatRecord, String>>,
+{
+    for chat in chats {
+        let Some(edit) = pending.get(&chat.id) else {
+            continue;
+        };
+        let patch = edit.patch_for(chat);
+        if patch.title.is_none() && patch.pinned.is_none() {
+            continue;
+        }
+        if let Ok(updated) = send_patch(chat.id.clone(), patch).await {
+            chat.title = updated.title;
+            chat.pinned = updated.pinned;
+            chat.updated_at = updated.updated_at;
+        }
+    }
+}
+
 pub async fn sync_chats_internal(
     state: &Arc<SharedState>,
     app: &AppHandle,
@@ -691,7 +715,7 @@ pub async fn sync_chats_internal(
         }
     }
 
-    let chats = fetch_all_chat_pages(|offset| {
+    let mut chats = fetch_all_chat_pages(|offset| {
         let token = &token;
         async move {
             let path = format!("/api/chats?limit={CHAT_PAGE_SIZE}&offset={offset}");
@@ -701,14 +725,27 @@ pub async fn sync_chats_internal(
     })
     .await?;
 
+    replay_chat_edits(
+        &mut chats,
+        &state.chat_history.pending_edits(),
+        |chat_id, patch| {
+            let token = &token;
+            async move {
+                let path = format!("/api/chats/{}", percent_encode_path_segment(&chat_id));
+                chat_sync_request(state, app, token, Method::PATCH, &path, Some(&patch)).await
+            }
+        },
+    )
+    .await;
+
     // Keep local acknowledgments and deletion reconciliation together after the final page.
     let session = state.inner.lock().await;
     if session.session_token.as_deref() != Some(token.as_str()) {
         return Err(CHAT_SYNC_SESSION_CHANGED.to_string());
     }
-    Ok(state
+    state
         .chat_history
-        .apply_phone_list(chats, &synced_deletions, &synced_uploads))
+        .apply_phone_list(chats, &synced_deletions, &synced_uploads)
 }
 
 pub async fn get_chat_detail_internal(
@@ -723,8 +760,10 @@ pub async fn get_chat_detail_internal(
     if has_token {
         let encoded = percent_encode_path_segment(chat_id);
         let path = format!("/api/chats/{encoded}");
-        if let Ok(detail) = authed_json::<ChatDetailResponse, ()>(state, app, Method::GET, &path, None, false).await {
-            state.chat_history.upsert_detail(detail.clone(), true);
+        if let Ok(mut detail) =
+            authed_json::<ChatDetailResponse, ()>(state, app, Method::GET, &path, None, false).await
+        {
+            detail.chat = state.chat_history.upsert_detail(detail.clone(), true);
             return Ok(detail);
         }
     }
@@ -758,6 +797,7 @@ pub async fn update_chat_internal(
     chat_id: &str,
     req: UpdateChatRequest,
 ) -> Result<ChatRecord, String> {
+    let _sync_guard = state.chat_sync_lock.lock().await;
     let has_token = {
         let guard = state.inner.lock().await;
         guard.session_token.is_some()
@@ -767,8 +807,7 @@ pub async fn update_chat_internal(
         let path = format!("/api/chats/{encoded}");
         match authed_json::<ChatRecord, _>(state, app, Method::PATCH, &path, Some(&req), false).await {
             Ok(updated) => {
-                state.chat_history.upsert_record(updated.clone(), true);
-                return Ok(updated);
+                return state.chat_history.confirm_remote_edit(updated, &req);
             }
             Err(err) if err.contains("HTTP 404") || err.contains("HTTP 405") => {
                 if let Some(detail) = state.chat_history.get_detail(chat_id) {
@@ -805,21 +844,21 @@ pub async fn update_chat_internal(
                         )
                         .await
                         {
-                            state.chat_history.upsert_record(updated.clone(), true);
-                            return Ok(updated);
+                            return state.chat_history.confirm_remote_edit(updated, &req);
                         }
                     }
                 }
-                if let Some(local) = state.chat_history.patch_local(chat_id, &req) {
+                if let Some(local) = state.chat_history.patch_local(chat_id, &req)? {
                     return Ok(local);
                 }
                 return Err(err);
             }
             Err(err) => {
-                if (err.contains("Failed to reach phone") || err.contains("Not paired"))
-                    && state.chat_history.get_detail(chat_id).is_some()
+                if err.contains("Failed to reach phone")
+                    || err.contains("Not paired")
+                    || err.contains("HTTP 401")
                 {
-                    if let Some(local) = state.chat_history.patch_local(chat_id, &req) {
+                    if let Some(local) = state.chat_history.patch_local(chat_id, &req)? {
                         return Ok(local);
                     }
                 }
@@ -830,7 +869,7 @@ pub async fn update_chat_internal(
 
     state
         .chat_history
-        .patch_local(chat_id, &req)
+        .patch_local(chat_id, &req)?
         .ok_or_else(|| format!("Chat '{chat_id}' not found."))
 }
 
@@ -839,6 +878,7 @@ pub async fn delete_chat_internal(
     app: &AppHandle,
     chat_id: &str,
 ) -> Result<(), String> {
+    let _sync_guard = state.chat_sync_lock.lock().await;
     let has_token = {
         let guard = state.inner.lock().await;
         guard.session_token.is_some()
@@ -870,6 +910,7 @@ pub async fn clear_all_chats_internal(
     state: &Arc<SharedState>,
     app: &AppHandle,
 ) -> Result<(), String> {
+    let _sync_guard = state.chat_sync_lock.lock().await;
     let _: ClearChatsResponse = authed_json::<ClearChatsResponse, ()>(
         state,
         app,
@@ -896,7 +937,7 @@ pub async fn search_chats_internal(
         let encoded = percent_encode_path_segment(query);
         let path = format!("/api/chats/search?q={encoded}&limit=100");
         if let Ok(resp) = authed_json::<ChatListResponse, ()>(state, app, Method::GET, &path, None, false).await {
-            return Ok(resp.chats);
+            return Ok(state.chat_history.merge_phone_search(resp.chats, query));
         }
     }
     Ok(state.chat_history.search_local(query))
@@ -936,6 +977,183 @@ mod tests {
         }
     }
 
+    fn edited_phone_record(chat: &ChatSummary, patch: UpdateChatRequest) -> ChatRecord {
+        ChatRecord {
+            id: chat.id.clone(),
+            title: patch.title.unwrap_or_else(|| chat.title.clone()),
+            model_id: chat.model_id.clone(),
+            task_id: chat.task_id.clone(),
+            system_prompt: chat.system_prompt.clone(),
+            settings: chat.settings.clone(),
+            created_at: chat.created_at,
+            updated_at: chat.updated_at + 1,
+            pinned: patch.pinned.unwrap_or(chat.pinned),
+        }
+    }
+
+    #[tokio::test]
+    async fn offline_edits_survive_restart_and_failure_then_replay_without_duplicates() {
+        let dir = std::env::temp_dir().join(format!(
+            "edgelink-offline-edit-{:016x}",
+            rand::random::<u64>()
+        ));
+        let cache = ChatHistoryCache::load(dir.clone());
+        let mut phone = vec![chat_summary(1)];
+        let id = phone[0].id.clone();
+        let empty = HashSet::new();
+        cache
+            .apply_phone_list(phone.clone(), &empty, &empty)
+            .unwrap();
+
+        // A cache saved before any offline edit has no pending metadata in its JSON.
+        let cache = ChatHistoryCache::load(dir.clone());
+        for title in ["Draft name", "Final name", "Final name"] {
+            cache
+                .patch_local(
+                    &id,
+                    &UpdateChatRequest {
+                        title: Some(title.into()),
+                        pinned: None,
+                    },
+                )
+                .unwrap()
+                .unwrap();
+        }
+        cache
+            .patch_local(
+                &id,
+                &UpdateChatRequest {
+                    title: None,
+                    pinned: Some(true),
+                },
+            )
+            .unwrap()
+            .unwrap();
+
+        let cache = ChatHistoryCache::load(dir.clone());
+        let detail = cache.get_detail(&id).unwrap();
+        assert_eq!(detail.chat.title, "Final name");
+        assert!(detail.chat.pinned);
+        assert_eq!(cache.search_local("Final name").len(), 1);
+        let mut attempts = 0;
+        replay_chat_edits(&mut phone, &cache.pending_edits(), |chat_id, patch| {
+            attempts += 1;
+            assert_eq!(chat_id, id);
+            assert_eq!(patch.title.as_deref(), Some("Final name"));
+            assert_eq!(patch.pinned, Some(true));
+            ready(Err("Phone unavailable".into()))
+        })
+        .await;
+        let visible = cache
+            .apply_phone_list(phone.clone(), &empty, &empty)
+            .unwrap();
+        assert_eq!(visible[0].title, "Final name");
+        assert!(visible[0].pinned);
+        let local_match = cache.merge_phone_search(vec![], "Final name");
+        assert_eq!(local_match[0].id, id);
+        let remote_match = cache.merge_phone_search(phone.clone(), "Final name");
+        assert_eq!(remote_match.len(), 1);
+        assert_eq!(remote_match[0].title, "Final name");
+        assert!(remote_match[0].pinned);
+        assert_eq!(attempts, 1);
+
+        let cache = ChatHistoryCache::load(dir.clone());
+        let original = phone[0].clone();
+        replay_chat_edits(&mut phone, &cache.pending_edits(), |_, patch| {
+            attempts += 1;
+            ready(Ok(edited_phone_record(&original, patch)))
+        })
+        .await;
+        assert_eq!(phone[0].title, "Final name");
+        assert!(phone[0].pinned);
+
+        // Simulate a restart before the successful PATCH was acknowledged locally.
+        let cache = ChatHistoryCache::load(dir.clone());
+        assert!(cache.pending_edits().contains_key(&id));
+        replay_chat_edits(
+            &mut phone,
+            &cache.pending_edits(),
+            |_, _| -> std::future::Ready<Result<ChatRecord, String>> {
+                panic!("an edit already present on the phone must not be sent again")
+            },
+        )
+        .await;
+        cache.apply_phone_list(phone, &empty, &empty).unwrap();
+        assert_eq!(attempts, 2);
+        assert!(ChatHistoryCache::load(dir.clone())
+            .pending_edits()
+            .is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn conflicting_phone_rename_is_preserved_while_nonconflicting_pin_syncs() {
+        let dir = std::env::temp_dir().join(format!(
+            "edgelink-offline-edit-conflict-{:016x}",
+            rand::random::<u64>()
+        ));
+        let cache = ChatHistoryCache::load(dir.clone());
+        let mut phone = vec![chat_summary(1)];
+        let id = phone[0].id.clone();
+        let empty = HashSet::new();
+        cache
+            .apply_phone_list(phone.clone(), &empty, &empty)
+            .unwrap();
+        cache
+            .patch_local(
+                &id,
+                &UpdateChatRequest {
+                    title: Some("Desktop name".into()),
+                    pinned: Some(true),
+                },
+            )
+            .unwrap()
+            .unwrap();
+        phone[0].title = "Phone name".into();
+        phone[0].updated_at += 1;
+
+        let remote = phone[0].clone();
+        let mut attempts = 0;
+        replay_chat_edits(&mut phone, &cache.pending_edits(), |_, patch| {
+            attempts += 1;
+            assert_eq!(patch.title, None);
+            assert_eq!(patch.pinned, Some(true));
+            ready(Ok(edited_phone_record(&remote, patch)))
+        })
+        .await;
+        assert_eq!(attempts, 1);
+        assert_eq!(phone[0].title, "Phone name");
+        assert!(phone[0].pinned);
+        let visible = cache
+            .apply_phone_list(phone.clone(), &empty, &empty)
+            .unwrap();
+        assert_eq!(visible[0].title, "Desktop name");
+        let cache = ChatHistoryCache::load(dir.clone());
+        let pending = cache.pending_edits();
+        let remaining = &pending[&id];
+        assert_eq!(remaining.patch_for(&phone[0]).title, None);
+        let original = chat_summary(1);
+        assert_eq!(
+            remaining.patch_for(&original).title.as_deref(),
+            Some("Desktop name")
+        );
+        assert_eq!(remaining.patch_for(&original).pinned, None);
+
+        // A later explicit online edit supersedes the pending rename.
+        let request = UpdateChatRequest {
+            title: Some("Confirmed name".into()),
+            pinned: None,
+        };
+        let confirmed = cache
+            .confirm_remote_edit(edited_phone_record(&phone[0], request.clone()), &request)
+            .unwrap();
+        assert_eq!(confirmed.title, "Confirmed name");
+        assert!(ChatHistoryCache::load(dir.clone())
+            .pending_edits()
+            .is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn interrupted_history_sync_keeps_cache_until_all_pages_arrive() {
         let dir = std::env::temp_dir().join(format!(
@@ -944,7 +1162,9 @@ mod tests {
         ));
         let cache = ChatHistoryCache::load(dir.clone());
         let previous: Vec<_> = (0..255).rev().map(chat_summary).collect();
-        cache.apply_phone_list(previous.clone(), &HashSet::new(), &HashSet::new());
+        cache
+            .apply_phone_list(previous.clone(), &HashSet::new(), &HashSet::new())
+            .unwrap();
         cache.remove_chat("chat-2", true);
         cache.upsert_chat_start(
             "chat-255",
@@ -976,7 +1196,7 @@ mod tests {
             })
         })
         .await
-        .map(|chats| cache.apply_phone_list(chats, &synced_deletions, &synced_uploads));
+        .and_then(|chats| cache.apply_phone_list(chats, &synced_deletions, &synced_uploads));
         assert_eq!(interrupted.unwrap_err(), "USB disconnected");
         assert_eq!(offsets, [0, 200]);
         assert_eq!(fs::read(&cache_file).unwrap(), before);
@@ -992,7 +1212,9 @@ mod tests {
         })
         .await
         .unwrap();
-        let merged = cache.apply_phone_list(chats, &synced_deletions, &synced_uploads);
+        let merged = cache
+            .apply_phone_list(chats, &synced_deletions, &synced_uploads)
+            .unwrap();
         assert_eq!(offsets, [0, 200]);
         assert_eq!(merged.len(), 254);
         let reloaded = ChatHistoryCache::load(dir.clone());
