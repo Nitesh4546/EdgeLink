@@ -224,7 +224,7 @@ internal interface HeadlessRuntimeAdapter {
 
   fun setLoadedModelState(state: LoadedModelState?)
 
-  fun setBusyModelName(modelName: String?)
+  fun setBusyModelName(modelName: String?, replacementModelName: String? = null)
 }
 
 private class GalleryHeadlessRuntimeAdapter(
@@ -436,8 +436,8 @@ private class GalleryHeadlessRuntimeAdapter(
     modelCatalog.setLoadedModelState(state)
   }
 
-  override fun setBusyModelName(modelName: String?) {
-    modelCatalog.setBusyRuntimeModelName(modelName)
+  override fun setBusyModelName(modelName: String?, replacementModelName: String?) {
+    modelCatalog.setBusyRuntimeModelNames(setOfNotNull(modelName, replacementModelName))
   }
 }
 
@@ -696,20 +696,15 @@ internal constructor(
         return@withLock LoadModelOutcome.Success(response)
       }
 
-      if (current.model != null && current.state == RuntimeLifecycleState.LOADED) {
-        if (!request.forceUnloadExisting) {
-          return@withLock LoadModelOutcome.Conflict(
-            "Model '${current.model.name}' is already loaded. Unload it first or set forceUnloadExisting=true."
-          )
-        }
-        val unloadOutcome = performUnloadActiveModelLocked()
-        if (unloadOutcome is UnloadModelOutcome.Busy) {
-          return@withLock LoadModelOutcome.Conflict(unloadOutcome.message)
-        }
+      val loadedModel = current.model?.takeIf { current.state == RuntimeLifecycleState.LOADED }
+      if (loadedModel != null && !request.forceUnloadExisting) {
+        return@withLock LoadModelOutcome.Conflict(
+          "Model '${loadedModel.name}' is already loaded. Unload it first or set forceUnloadExisting=true."
+        )
       }
 
-      // Hold delete protection across the disk check and native init window so deletion cannot race.
-      adapter.setBusyModelName(model.name)
+      // Protect both models from deletion while checking the replacement and unloading the active model.
+      adapter.setBusyModelName(loadedModel?.name ?: model.name, model.name)
       var keepBusyOnExit = false
       try {
         val dlStatus = adapter.getDownloadStatus(model)
@@ -730,6 +725,13 @@ internal constructor(
           return@withLock LoadModelOutcome.Conflict(
             "Model '${model.name}' file is missing on disk; please re-download."
           )
+        }
+
+        if (loadedModel != null) {
+          val unloadOutcome = performUnloadActiveModelLocked(replacementModelName = model.name)
+          if (unloadOutcome is UnloadModelOutcome.Busy) {
+            return@withLock LoadModelOutcome.Conflict(unloadOutcome.message)
+          }
         }
 
         // Evaluate memory and thermal preflight ONLY after any previously loaded model was freed.
@@ -1018,8 +1020,8 @@ internal constructor(
           )
         )
       } finally {
-        if (!keepBusyOnExit && recordRef.get().model == null && activeInitRef.get()?.deferred?.isActive != true) {
-          adapter.setBusyModelName(null)
+        if (!keepBusyOnExit && activeInitRef.get()?.deferred?.isActive != true) {
+          adapter.setBusyModelName(recordRef.get().model?.name)
         }
       }
     }
@@ -1953,7 +1955,7 @@ internal constructor(
     }
   }
 
-  private suspend fun performUnloadActiveModelLocked(): UnloadModelOutcome {
+  private suspend fun performUnloadActiveModelLocked(replacementModelName: String? = null): UnloadModelOutcome {
     val active = recordRef.get()
     val model = active.model
     val taskId = active.taskId
@@ -1961,7 +1963,7 @@ internal constructor(
       appliedConfigRef.set(null)
       publishRecord(
         InternalRuntimeRecord(state = RuntimeLifecycleState.IDLE, updatedAtMs = System.currentTimeMillis()),
-        busyModelName = null,
+        busyModelName = replacementModelName,
         loadedState = null,
       )
       return UnloadModelOutcome.Success(
@@ -2014,7 +2016,7 @@ internal constructor(
             appliedConfigRef.set(null)
             publishRecord(
               InternalRuntimeRecord(state = RuntimeLifecycleState.IDLE, updatedAtMs = System.currentTimeMillis()),
-              busyModelName = null,
+              busyModelName = replacementModelName,
               loadedState = null,
             )
             return@withLock UnloadModelOutcome.Success(
@@ -2034,6 +2036,7 @@ internal constructor(
             ),
             busyModelName = model.name,
             loadedState = null,
+            replacementModelName = replacementModelName,
           )
 
           withContext(NonCancellable) {
@@ -2050,7 +2053,7 @@ internal constructor(
                 lastError = null,
                 updatedAtMs = System.currentTimeMillis(),
               ),
-              busyModelName = null,
+              busyModelName = replacementModelName,
               loadedState = null,
             )
           }
@@ -2100,9 +2103,10 @@ internal constructor(
     record: InternalRuntimeRecord,
     busyModelName: String?,
     loadedState: LoadedModelState?,
+    replacementModelName: String? = null,
   ) {
     adapter.setLoadedModelState(loadedState)
-    adapter.setBusyModelName(busyModelName)
+    adapter.setBusyModelName(busyModelName, replacementModelName)
     recordRef.set(record)
     _stateFlow.value = record.state
   }

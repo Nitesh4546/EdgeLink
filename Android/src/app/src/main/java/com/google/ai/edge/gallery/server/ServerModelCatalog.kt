@@ -106,7 +106,7 @@ constructor(
   private val entriesRef = AtomicReference<List<CatalogModelEntry>>(emptyList())
   private val allowlistSourceRef = AtomicReference("unloaded")
   private val loadedStateRef = AtomicReference<LoadedModelState?>(null)
-  private val busyRuntimeModelRef = AtomicReference<String?>(null)
+  private val busyRuntimeModelsRef = AtomicReference<Set<String>>(emptySet())
 
   val allowlistSource: String
     get() = allowlistSourceRef.get()
@@ -114,15 +114,15 @@ constructor(
   val loadedModelState: LoadedModelState?
     get() = loadedStateRef.get()
 
-  val busyRuntimeModelName: String?
-    get() = busyRuntimeModelRef.get()
+  val busyRuntimeModelNames: Set<String>
+    get() = busyRuntimeModelsRef.get()
 
   fun setLoadedModelState(state: LoadedModelState?) {
     loadedStateRef.set(state)
   }
 
-  fun setBusyRuntimeModelName(modelName: String?) {
-    busyRuntimeModelRef.set(modelName)
+  fun setBusyRuntimeModelNames(modelNames: Set<String>) {
+    busyRuntimeModelsRef.set(modelNames)
   }
 
   suspend fun ensureLoaded(): List<CatalogModelEntry> {

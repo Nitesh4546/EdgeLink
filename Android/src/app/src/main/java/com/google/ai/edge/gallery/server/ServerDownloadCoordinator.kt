@@ -330,7 +330,7 @@ constructor(
 
     if (
       modelCatalog.loadedModelState?.model?.name == model.name ||
-        modelCatalog.busyRuntimeModelName == model.name
+        model.name in modelCatalog.busyRuntimeModelNames
     ) {
       return DeleteModelOutcome.Conflict(
         "Model '${model.name}' is currently loading, loaded, or unloading and cannot be deleted."

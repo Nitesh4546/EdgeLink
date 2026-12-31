@@ -13,15 +13,18 @@ import com.google.ai.edge.gallery.data.markInitialized
 import com.google.ai.edge.gallery.data.resetInitialization
 import com.google.ai.edge.litertlm.Message
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -59,6 +62,7 @@ class ServerRuntimeCoordinatorTest {
     var downloadStatus = ModelDownloadStatusDto(status = ModelDownloadStatusType.SUCCEEDED.name)
     var filePresent = true
     var initDelayMs = 0L
+    var chatInitGate: CompletableDeferred<Unit>? = null
     var nextInitError: String? = null
     var throwOnInit: Throwable? = null
     var initChatCount = 0
@@ -73,6 +77,8 @@ class ServerRuntimeCoordinatorTest {
     var cleanUpCount = 0
     var loadedState: LoadedModelState? = null
     var currentBusyModel: String? = null
+    var currentReplacementModel: String? = null
+    var modelsProtectedDuringChatCleanup: Set<String> = emptySet()
     val recordedBusyNames = mutableListOf<String?>()
     var lastSystemPrompt: String? = null
     var lastExtraContext: Map<String, String> = emptyMap()
@@ -110,6 +116,7 @@ class ServerRuntimeCoordinatorTest {
     ): String? {
       initChatCount += 1
       if (initDelayMs > 0L) delay(initDelayMs)
+      chatInitGate?.await()
       throwOnInit?.let { throw it }
       if (nextInitError != null) return nextInitError
       model.markInitialized(Any())
@@ -217,6 +224,7 @@ class ServerRuntimeCoordinatorTest {
     }
 
     override suspend fun cleanUpChat(model: Model) {
+      modelsProtectedDuringChatCleanup = setOfNotNull(currentBusyModel, currentReplacementModel)
       cleanUpCount += 1
       model.resetInitialization()
     }
@@ -230,8 +238,9 @@ class ServerRuntimeCoordinatorTest {
       loadedState = state
     }
 
-    override fun setBusyModelName(modelName: String?) {
+    override fun setBusyModelName(modelName: String?, replacementModelName: String?) {
       currentBusyModel = modelName
+      currentReplacementModel = replacementModelName
       recordedBusyNames.add(modelName)
     }
   }
@@ -356,6 +365,7 @@ class ServerRuntimeCoordinatorTest {
     assertEquals(RuntimeLifecycleState.ERROR, coordinator.stateFlow.value)
     assertNull(adapter.loadedState)
     assertNull(adapter.currentBusyModel)
+    assertNull(adapter.currentReplacementModel)
     assertTrue(adapter.cleanUpCount >= 2)
 
     // 4. Subsequent load for Prompt Lab recovers cleanly
@@ -381,6 +391,100 @@ class ServerRuntimeCoordinatorTest {
     assertTrue(secondUnloadOutcome is UnloadModelOutcome.Success)
     assertFalse((secondUnloadOutcome as UnloadModelOutcome.Success).response.unloaded)
     assertEquals(cleanCountBeforeUnload + 1, adapter.cleanUpCount)
+  }
+
+  @Test
+  fun unavailableReplacementPreservesActiveModelAndAllowsRetry(): Unit = runBlocking {
+    val modelA = sampleModel("ModelA")
+    val modelB = sampleModel("ModelB")
+    val adapter =
+      FakeAdapter(
+        mapOf(
+          "ModelA" to CatalogModelEntry(modelA, listOf(BuiltInTaskId.LLM_CHAT)),
+          "ModelB" to CatalogModelEntry(modelB, listOf(BuiltInTaskId.LLM_CHAT)),
+        )
+      )
+    val coordinator = ServerRuntimeCoordinator(adapter = adapter)
+    assertTrue(coordinator.loadModel("ModelA", LoadModelRequest()) is LoadModelOutcome.Success)
+    val activeInstance = modelA.instance
+    assertNotNull(activeInstance)
+    val switchRequest = LoadModelRequest(forceUnloadExisting = true)
+
+    val unavailableStatuses =
+      listOf(
+        ModelDownloadStatusType.NOT_DOWNLOADED,
+        ModelDownloadStatusType.PARTIALLY_DOWNLOADED,
+        ModelDownloadStatusType.IN_PROGRESS,
+        ModelDownloadStatusType.UNZIPPING,
+        ModelDownloadStatusType.SUCCEEDED,
+      )
+    for (status in unavailableStatuses) {
+      adapter.downloadStatus = ModelDownloadStatusDto(status = status.name)
+      // A completed download can still be missing its file.
+      adapter.filePresent = status != ModelDownloadStatusType.SUCCEEDED
+
+      assertTrue(coordinator.loadModel("ModelB", switchRequest) is LoadModelOutcome.Conflict)
+      assertEquals(RuntimeLifecycleState.LOADED, coordinator.stateFlow.value)
+      assertEquals("ModelA", adapter.loadedState?.model?.name)
+      assertEquals("ModelA", adapter.currentBusyModel)
+      assertNull(adapter.currentReplacementModel)
+      assertTrue(modelA.instance === activeInstance)
+      assertEquals(0, adapter.cleanUpCount)
+      assertEquals(1, adapter.initChatCount)
+    }
+
+    val turn = coordinator.startChatTurn(ChatRequest(prompt = "Still running?"))
+    assertTrue(turn is StartChatOutcome.StreamReady)
+    assertTrue((turn as StartChatOutcome.StreamReady).events.toList().last() is ChatTurnEvent.Done)
+
+    adapter.filePresent = true
+    assertTrue(coordinator.loadModel("ModelB", switchRequest) is LoadModelOutcome.Success)
+    assertEquals(1, adapter.cleanUpCount)
+    assertEquals(setOf("ModelA", "ModelB"), adapter.modelsProtectedDuringChatCleanup)
+    assertEquals("ModelB", adapter.loadedState?.model?.name)
+    assertEquals("ModelB", adapter.currentBusyModel)
+    assertNull(adapter.currentReplacementModel)
+
+    assertTrue(coordinator.unloadModel() is UnloadModelOutcome.Success)
+    assertNull(adapter.currentBusyModel)
+    assertNull(adapter.currentReplacementModel)
+  }
+
+  @Test
+  fun cancelledReplacementReleasesBothModelProtections(): Unit = runBlocking {
+    val modelA = sampleModel("ModelA")
+    val modelB = sampleModel("ModelB")
+    val adapter =
+      FakeAdapter(
+        mapOf(
+          "ModelA" to CatalogModelEntry(modelA, listOf(BuiltInTaskId.LLM_CHAT)),
+          "ModelB" to CatalogModelEntry(modelB, listOf(BuiltInTaskId.LLM_CHAT)),
+        )
+      )
+    val coordinator = ServerRuntimeCoordinator(adapter = adapter)
+    assertTrue(coordinator.loadModel("ModelA", LoadModelRequest()) is LoadModelOutcome.Success)
+
+    val initGate = CompletableDeferred<Unit>()
+    adapter.chatInitGate = initGate
+    val switching = async { coordinator.loadModel("ModelB", LoadModelRequest(forceUnloadExisting = true)) }
+    try {
+      withTimeout(5_000L) { coordinator.stateFlow.first { it == RuntimeLifecycleState.LOADING } }
+      assertEquals(setOf("ModelA", "ModelB"), adapter.modelsProtectedDuringChatCleanup)
+      assertEquals("ModelB", adapter.currentBusyModel)
+      assertNull(adapter.currentReplacementModel)
+      coordinator.requestShutdown()
+    } finally {
+      initGate.cancel(CancellationException("Replacement initialization cancelled"))
+    }
+
+    val outcome = switching.await()
+    assertTrue(outcome is LoadModelOutcome.Failure)
+    assertEquals(RuntimeLifecycleState.IDLE, coordinator.stateFlow.value)
+    assertNull(adapter.loadedState)
+    assertNull(adapter.currentBusyModel)
+    assertNull(adapter.currentReplacementModel)
+    assertNull(modelA.instance)
+    assertNull(modelB.instance)
   }
 
   @Test
