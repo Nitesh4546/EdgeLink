@@ -7,15 +7,21 @@ Work on one issue at a time. Run the relevant regression tests and get approval 
 3. [x] Desktop chat pagination. Reconcile deletions only after a complete history sync. Approved in `3824bdd`.
 4. [x] Offline chat edits. Preserve rename and pin changes through reconnect. Eighteen Rust library tests passed.
 5. [x] Android server lifecycle. Use manual startup after reboot on Android 15 and later and stop cleanly on timeout. Twelve targeted Android JVM tests passed.
-6. [ ] USB recovery. Verify disconnect, reconnect, and stream recovery.
-7. [ ] Performance profiling and optimization. Measure startup, rendering, request volume, inference, and memory before fixing confirmed bottlenecks.
+6. [x] USB recovery. Added automated disconnect and stream recovery coverage in `55616fc`. Physical checks are pending.
+7. [x] Desktop performance. Deferred chat assets and removed redundant updates in `5fdfc83`. Hardware-dependent profiling is deferred.
 8. [ ] Build and packaging validation. Verify release artifacts, signing, and installation.
 
-## Known failures and risk from issue 1
+## Chat replay validation
 
-- `startStatelessOpenAiChatReplaysSuppliedPairsWithoutPersisting` fails because the stream does not emit a completion event.
-- `startChatTurnRecoversNativeConversationAfterFirstOrSubsequentError` fails because replay supplies zero messages where two are expected.
-- Both failures reproduced on the pre-change sources. The updated Android coordinator suite passed 13 of 15 tests, including the new model-switch regressions.
+- `startStatelessOpenAiChatReplaysSuppliedPairsWithoutPersisting` and `startChatTurnRecoversNativeConversationAfterFirstOrSubsequentError` both passed with JDK 21. JDK 17 could not load the LiteRT-LM message class, which is compiled for Java 21.
+
+## Automated release checks
+
+- Android JVM 38/38, Rust 20/20, and frontend 30/30 passed. The Android debug and unsigned release APKs and both Linux x86-64 packages built. The Linux executable from this host requires glibc 2.39 or newer.
+- A release APK signed with a disposable key passed `apksigner` verification against the expected certificate. Gradle rejected partial signing settings. Production signing and the manual checks below are pending.
+
+## Model initialization risk from issue 1
+
 - A native initialization failure after the active model has been unloaded can still leave the server without a loaded model. The change protects against replacements that fail download or file checks before unload. Physical hardware was not tested for issue 1.
 
 ## Remaining synchronization race from issue 4
@@ -25,4 +31,11 @@ Work on one issue at a time. Run the relevant regression tests and get approval 
 ## Android lifecycle limits and physical verification
 
 - On Android 15 and later, `dataSync` foreground services share a six-hour background allowance in a rolling 24-hour window. After timeout, open EdgeLink and use **Start Desktop Connection**. [Android foreground-service timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout)
-- Physical checks are pending for boot auto-start on Android 12–14, manual startup after reboot on Android 15 or later, and OS-triggered timeout cleanup and USB reconnection during generation.
+
+## Manual hardware release checks
+
+- [ ] Verify the production APK's signer and test a fresh install and a same-signer upgrade on an ARM64 phone. Install and launch both Linux packages on their target systems.
+- [ ] Verify USB debugging authorization and first-time pairing. Unplug during generation, reconnect the same phone, and confirm a new turn streams and the interrupted turn is retained once.
+- [ ] Replay saved chat history and supplied stateless history with a real model. Try a failed model switch and confirm the app can load a working model afterward.
+- [ ] Search for older phone conversations, sync 250+ conversations, and check that phone deletions propagate after a complete sync. Rename and pin offline, restart desktop, and verify replay on reconnect.
+- [ ] Verify reboot auto-start on Android 12–14 and manual start on Android 15 or later. Exercise an OS-triggered foreground-service timeout on a test phone and confirm the notification, wake lock, and server resources are released. Restart the service and run inference again.

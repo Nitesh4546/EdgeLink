@@ -27,6 +27,17 @@ plugins {
   alias(libs.plugins.ksp)
 }
 
+val releaseSigning = listOf(
+  "EDGELINK_ANDROID_KEYSTORE",
+  "EDGELINK_ANDROID_STORE_PASSWORD",
+  "EDGELINK_ANDROID_KEY_ALIAS",
+  "EDGELINK_ANDROID_KEY_PASSWORD",
+).associateWith { providers.environmentVariable(it).orNull?.takeIf(String::isNotBlank) }
+val missingReleaseSigning = releaseSigning.filterValues { it == null }.keys
+check(missingReleaseSigning.isEmpty() || missingReleaseSigning.size == releaseSigning.size) {
+  "Incomplete Android release signing configuration. Set ${missingReleaseSigning.joinToString()}."
+}
+
 android {
   namespace = "com.google.ai.edge.gallery"
   compileSdk { this.version = release(37) { minorApiLevel = 0 } }
@@ -49,11 +60,19 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  if (missingReleaseSigning.isEmpty()) {
+    signingConfigs.create("release") {
+      storeFile = file(checkNotNull(releaseSigning["EDGELINK_ANDROID_KEYSTORE"]))
+      storePassword = releaseSigning["EDGELINK_ANDROID_STORE_PASSWORD"]
+      keyAlias = releaseSigning["EDGELINK_ANDROID_KEY_ALIAS"]
+      keyPassword = releaseSigning["EDGELINK_ANDROID_KEY_PASSWORD"]
+    }
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = false
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("debug")
+      signingConfig = signingConfigs.findByName("release")
     }
   }
   compileOptions {
@@ -71,6 +90,14 @@ kotlin {
   compilerOptions {
     jvmTarget.set(JvmTarget.JVM_11)
     freeCompilerArgs.addAll("-Xskip-metadata-version-check")
+  }
+}
+
+tasks.withType<Test>().configureEach {
+  doFirst {
+    check(javaLauncher.get().metadata.languageVersion.asInt() >= 21) {
+      "Android unit tests require JDK 21 for LiteRT-LM. Set JAVA_HOME or Android Studio's Gradle JDK."
+    }
   }
 }
 

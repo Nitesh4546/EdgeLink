@@ -1,9 +1,9 @@
 # 05 — Desktop Setup (`com.edgelink.desktop`)
 
 ## Prerequisites
-- **Node.js** 20+ and `npm`
-- **Rust toolchain** (`rustc`, `cargo`, Edition 2021)
-- **Tauri v2 Linux system libraries** (e.g., `webkit2gtk-4.1`, `gtk3`, `openssl`, `libayatana-appindicator`, `librsvg`, `patchelf`)
+- **Node.js** 22.22.2+ within 22.x, 24.15.0+ within 24.x, or 26+, with `npm`
+- **Rust** 1.92+ (`rustc`, `cargo`) on Linux for the locked dependency set
+- **Linux build packages** A C/C++ toolchain, `pkg-config`, WebKitGTK 4.1, GTK3, OpenSSL and `libayatana-appindicator` development libraries, `librsvg`, and `patchelf`. Use the distro-specific package list. [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/)
 - **ADB (`android-tools`)** available on `PATH` (for example on Arch Linux: `sudo pacman -S android-tools`)
 
 ## Project Structure
@@ -35,7 +35,7 @@ desktop/
 ## Development & Running
 ```bash
 cd desktop
-npm install
+npm ci
 npm run tauri dev
 ```
 This launches the Vite dev server (`http://localhost:1420`) and opens the Tauri desktop window.
@@ -50,17 +50,20 @@ npm run build     # TypeScript check (tsc --noEmit) + Vite production bundle
 ## Rust Checks & Tests
 ```bash
 cd desktop/src-tauri
-cargo check
-cargo test
+cargo check --locked
+cargo test --locked
 ```
 *(Note: if `npm run tauri dev` is currently running, stop it before running `cargo test` so Cargo's build directory lock is free.)*
 
 ## Production Build
 ```bash
 cd desktop
-npm run tauri build
+npm ci
+npm run tauri build -- --bundles deb appimage -- --locked
 ```
-Outputs the `edgelink` binary and Linux `.deb` / `.AppImage` bundles under `desktop/src-tauri/target/release/bundle/`.
+The `edgelink` binary lands in `desktop/src-tauri/target/release/`. The Linux packages land in `bundle/deb/` and `bundle/appimage/` under that directory. Build on the oldest Linux distribution you intend to support so the binary's glibc requirement matches that base. [Tauri AppImage guidance](https://v2.tauri.app/distribute/appimage/)
+
+AppImage packaging downloads its tools and runtime if they are missing. On a builder without FUSE, set `APPIMAGE_EXTRACT_AND_RUN=1`. For an offline bundle with the tools already cached, set `LDAI_RUNTIME_FILE` to an approved local Type 2 runtime for the target architecture.
 
 ## USB ADB Tunnels
 The Rust `adb.rs` watcher automatically runs:

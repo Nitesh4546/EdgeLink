@@ -13,10 +13,12 @@ EdgeLink pairs an on-device Android inference server (`com.edgelink.app`) with a
 
 ### Android (`com.edgelink.app`)
 
+Use JDK 21. See [Android setup](docs/04-ANDROID-SETUP.md) for SDK requirements and release signing.
+
 ```bash
 cd Android/src
 ./gradlew testDebugUnitTest assembleDebug
-adb -d install Android/src/app/build/outputs/apk/debug/app-debug.apk
+adb -d install app/build/outputs/apk/debug/app-debug.apk
 ```
 
 To start the headless inference server, open EdgeLink and tap **Start Desktop Connection**. The ADB command below also works when Android allows the foreground-service start.

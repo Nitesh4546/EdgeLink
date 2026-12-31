@@ -4,15 +4,16 @@ Desktop client for **EdgeLink**, built with Tauri (Rust) and React + TypeScript.
 
 ## Prerequisites
 
-- Node.js 20+ and npm
-- Rust toolchain (`cargo`, `rustc`)
+- Node.js 22.22.2+ within 22.x, 24.15.0+ within 24.x, or 26+, with npm
+- Rust 1.92+ (`cargo`, `rustc`) on Linux
+- [Tauri v2 Linux build prerequisites](https://v2.tauri.app/start/prerequisites/)
 - `adb` (`android-tools`) installed and available on `PATH`
 
 ## Development & Tests
 
 ```bash
 cd desktop
-npm install
+npm ci
 npm test
 npm run build
 ```
@@ -21,7 +22,7 @@ Run Rust unit tests:
 
 ```bash
 cd desktop/src-tauri
-cargo test
+cargo test --locked
 ```
 
 Run the Tauri desktop app in development mode:
@@ -30,6 +31,8 @@ Run the Tauri desktop app in development mode:
 cd desktop
 npm run tauri dev
 ```
+
+See the [desktop setup guide](../docs/05-DESKTOP-SETUP.md) for Linux release packaging.
 
 ## ADB Tunnels & Phone Commands
 

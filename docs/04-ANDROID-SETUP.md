@@ -1,9 +1,9 @@
 # 04 — Android Setup (`com.edgelink.app`)
 
 ## Required Environment
-- **Android SDK:** `compileSdk = 37`, `targetSdk = 37`, `minSdk = 31` (Android 12+)
-- **Gradle / AGP:** Android Gradle Plugin `9.0.1`, Kotlin `2.2.21`
-- **JDK:** JDK 17 or newer
+- **Android SDK:** Install platform `android-37.0`, Build Tools 36.0.0, and Platform Tools for ADB. The app supports Android 12 and later. AGP 9.0.1 warns that its tested SDK range ends at 36.1.
+- **Gradle / AGP:** Use the Gradle 9.2.1 wrapper. The project uses AGP 9.0.1 and Kotlin 2.2.21. The first build of each variant needs access to Google Maven and Maven Central.
+- **JDK:** Use JDK 21 for `JAVA_HOME` and Android Studio's Gradle JDK. LiteRT-LM 0.18.1 contains Java 21 bytecode needed by the JVM replay tests.
 - **Device:** Physical Android device with USB debugging enabled (ARM64 recommended for LiteRT-LM)
 
 ## Project Structure
@@ -42,14 +42,33 @@ cd Android/src
 # Build debug APK (add --offline once dependencies are cached)
 ./gradlew assembleDebug
 ```
-**APK Output Location:**  
-`Android/src/app/build/outputs/apk/debug/app-debug.apk`
+The APK is `app/build/outputs/apk/debug/app-debug.apk` relative to `Android/src/`.
 
 ## Installation via ADB
+From `Android/src/`:
+
 ```bash
-adb -d install -r Android/src/app/build/outputs/apk/debug/app-debug.apk
+adb -d install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 *(Because `applicationId` is `com.edgelink.app`, it installs alongside any legacy `com.google.aiedge.gallery` package without overwriting existing data.)*
+
+## Release APK & Signing
+
+Inject these four environment variables using your local secret manager or CI secret store.
+
+- `EDGELINK_ANDROID_KEYSTORE` — absolute path to the private keystore
+- `EDGELINK_ANDROID_STORE_PASSWORD` — keystore password
+- `EDGELINK_ANDROID_KEY_ALIAS` — release key alias
+- `EDGELINK_ANDROID_KEY_PASSWORD` — key password
+
+From `Android/src/`, build and verify the signed APK using the Android SDK `apksigner` tool on `PATH`.
+
+```bash
+./gradlew :app:assembleRelease
+apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+```
+
+Compare the printed SHA-256 certificate fingerprint with the approved release signer. With all four variables absent, Gradle produces `app-release-unsigned.apk` for build validation. Partial configuration fails the build. Keep the keystore and passwords outside version control. Android updates require the same signing identity. For a first release install, use a test device without the debug build. [Android app signing](https://developer.android.com/studio/publish/app-signing)
 
 ## Permissions & Device Setup
 Declared in `Android/src/app/src/main/AndroidManifest.xml`:
