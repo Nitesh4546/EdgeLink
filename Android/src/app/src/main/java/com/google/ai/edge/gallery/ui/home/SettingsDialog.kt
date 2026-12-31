@@ -93,6 +93,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.ai.edge.gallery.BuildConfig
 import com.google.ai.edge.gallery.R
 import com.google.ai.edge.gallery.proto.Theme
+import com.google.ai.edge.gallery.server.supportsServerBootAutoStart
 import com.google.ai.edge.gallery.services.asr.AsrEngineType
 import com.google.ai.edge.gallery.ui.common.ClickableLink
 import com.google.ai.edge.gallery.ui.common.tos.AppTosDialog
@@ -288,6 +289,7 @@ fun SettingsDialog(
           }
 
           if (onAutoStartDesktopServerChanged != null) {
+            val bootAutoStartSupported = supportsServerBootAutoStart()
             Row(
               modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
               verticalAlignment = Alignment.CenterVertically,
@@ -302,13 +304,18 @@ fun SettingsDialog(
                   style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
                 )
                 Text(
-                  "Start the USB server automatically when the phone boots",
+                  if (bootAutoStartSupported) {
+                    "Start the USB server automatically when the phone boots"
+                  } else {
+                    "On Android 15 and later, use Start Desktop Connection after reboot."
+                  },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
               Switch(
-                checked = selectedAutoStartDesktopServer,
+                checked = bootAutoStartSupported && selectedAutoStartDesktopServer,
+                enabled = bootAutoStartSupported,
                 onCheckedChange = { checked ->
                   selectedAutoStartDesktopServer = checked
                   onAutoStartDesktopServerChanged(checked)

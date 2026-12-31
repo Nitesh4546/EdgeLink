@@ -42,7 +42,8 @@
 - **Symptoms:** No pairing code notification on Android 13+, inference stalls when screen turns off, or `ServerService` doesn't start after reboot.
 - **Likely Cause:** `POST_NOTIFICATIONS` denied, Android Doze throttling background CPU, or **Auto start on boot** disabled / restricted by OEM battery settings.
 - **Diagnose:** Check Android Settings > **Battery optimization** and **Auto start on boot**.
-- **Resolution:** Grant notification permission, enable **Auto start on boot**, and run:
+- Grant notification permission to see the pairing code. On Android 12–14, enable **Auto start on boot** if you want the server to start after reboot. On Android 15 and later, open EdgeLink and tap **Start Desktop Connection** after reboot or a background service timeout. [Android foreground-service timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout)
+- For Doze throttling, check the device's battery optimization settings or use the command below.
   ```bash
   adb -d shell dumpsys deviceidle whitelist +com.edgelink.app
   ```

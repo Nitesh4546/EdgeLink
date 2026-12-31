@@ -19,10 +19,10 @@ cd Android/src
 adb -d install Android/src/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Start the headless inference server on a connected phone:
+To start the headless inference server, open EdgeLink and tap **Start Desktop Connection**. The ADB command below also works when Android allows the foreground-service start.
 
 ```bash
-adb -d shell am start-foreground-service -n com.edgelink.app/com.google.ai.edge.gallery.server.ServerService -a com.google.ai.edge.gallery.server.START
+adb -d shell am start-foreground-service -n com.edgelink.app/com.google.ai.edge.gallery.server.ServerService -a com.google.ai.edge.gallery.action.START_DESKTOP_SERVER
 ```
 
 Optional Doze exemption for unattended USB/battery operation:

@@ -6,7 +6,7 @@ See [01 — Overview](01-OVERVIEW.md) for project scope and [07 — API Referenc
 - **Foreground Inference Server (`ServerService`):** Runs Ktor CIO on `127.0.0.1:8080`, holds a partial wake lock (`EdgeLink::HeadlessServerWakeLock`), and surfaces pairing codes and live status via notification channel `edgelink_inference_server`.
 - **Unified Chat History (`ServerChatsScreen`):** Lists mobile and desktop conversations grouped by day (`Today`, `Yesterday`, `Previous 7 days`, `Older`), with search, pin/unpin, rename, delete, message copy, and **Continue chat** (opens `LlmChatScreen` with restored history).
 - **Mobile AI Chat Persistence:** `LlmChatViewModel` records `llm_chat` turns to `ServerChatHistoryStore` so mobile chats sync to Desktop.
-- **Settings & Compliance:** Theme selector (Auto/Light/Dark), **Auto start on boot** toggle, **Battery optimization** Doze exemption check/request, and **About EdgeLink** with a bundled Open-Source Licenses viewer (`assets/licenses/oss_licenses.txt`).
+- **Settings & Compliance:** Theme selector (Auto/Light/Dark), **Auto start on boot** on Android 12–14, **Battery optimization** Doze exemption check/request, and **About EdgeLink** with a bundled Open-Source Licenses viewer (`assets/licenses/oss_licenses.txt`).
 - **Telemetry Removed:** Firebase Analytics, FCM, Play Services OSS Licenses, and upstream allowlist/release polling are disabled or removed.
 
 ## Desktop Application (`com.edgelink.desktop`)
@@ -22,7 +22,7 @@ See [01 — Overview](01-OVERVIEW.md) for project scope and [07 — API Referenc
 - Exponential backoff (`3s -> 5s -> 10s -> 30s`) on handshake connection refused, reset immediately on `USB_STATE` changes or `/api/pair/reconnect`.
 - Desktop health probe polls `GET /api/status` every 5 seconds (2-second timeout) and transitions to disconnected after 2 consecutive failures or `401`.
 - Phone sends a best-effort `"bye"` control message on `ServerService` stop so Desktop transitions immediately.
-- `BootReceiver` restarts `ServerService` on `BOOT_COMPLETED` or `MY_PACKAGE_REPLACED` when enabled.
+- On Android 12–14, `BootReceiver` starts `ServerService` after reboot when enabled and permitted. On Android 15 and later, open EdgeLink and tap **Start Desktop Connection**. [Android foreground-service types](https://developer.android.com/develop/background-work/services/fgs/service-types#data-sync)
 
 ## Model Management, Preflight & Inference
 - **Bundled Allowlist + Hugging Face:** Loads `model_allowlist_bundled.json` (plus cached allowlist if present) and verifies/stores `hf_...` tokens on the phone (`PUT /api/hf-token`).

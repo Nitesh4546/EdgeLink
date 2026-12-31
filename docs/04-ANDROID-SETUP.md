@@ -61,11 +61,13 @@ Declared in `Android/src/app/src/main/AndroidManifest.xml`:
 - Optional task permissions: `CAMERA`, `RECORD_AUDIO`, `READ_CALENDAR`, media storage permissions
 
 ## Starting & Stopping `ServerService`
-Start manually via ADB (requires `DUMP` permission, held by `adb shell`):
+Open EdgeLink and tap **Start Desktop Connection**. On Android 15 and later, use this after reboot or after the server reaches Android's background time limit. The `dataSync` limit is shared with the app's other foreground services of that type. [Android foreground-service types](https://developer.android.com/develop/background-work/services/fgs/service-types#data-sync) · [Android foreground-service timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout)
+
+The following ADB command requires `DUMP` permission and is subject to Android's foreground-service start rules.
 ```bash
 adb -d shell am start-foreground-service \
   -n com.edgelink.app/com.google.ai.edge.gallery.server.ServerService \
-  -a com.google.ai.edge.gallery.server.START
+  -a com.google.ai.edge.gallery.action.START_DESKTOP_SERVER
 ```
 Stop via the on-screen button in EdgeLink or:
 ```bash

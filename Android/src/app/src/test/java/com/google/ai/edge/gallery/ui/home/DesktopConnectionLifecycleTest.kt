@@ -184,6 +184,7 @@ class DesktopConnectionLifecycleTest {
       autoStartEnabled = false,
       hasNotificationPermission = true,
       sessionManager = sessionManager,
+      sdkInt = 34,
       startForegroundService = { bootStarts += 1 },
     )
     assertEquals(0, bootStarts)
@@ -194,6 +195,7 @@ class DesktopConnectionLifecycleTest {
       autoStartEnabled = true,
       hasNotificationPermission = false,
       sessionManager = sessionManager,
+      sdkInt = 34,
       startForegroundService = { bootStarts += 1 },
     )
     assertEquals(0, bootStarts)
@@ -202,11 +204,12 @@ class DesktopConnectionLifecycleTest {
       sessionManager.connectionStatus.value.errorMessage.orEmpty().contains("notification permission")
     )
 
-    // Enabled when Android 14+ blocks boot FGS start -> catches exception without crashing.
+    // An otherwise supported launch can still be blocked by Android.
     ServerBootStarter.handleBootCompleted(
       autoStartEnabled = true,
       hasNotificationPermission = true,
       sessionManager = sessionManager,
+      sdkInt = 34,
       startForegroundService = { throw IllegalStateException("Background FGS blocked") },
     )
     assertEquals(DesktopConnectionPhase.ERROR, sessionManager.connectionStatus.value.phase)
@@ -219,12 +222,14 @@ class DesktopConnectionLifecycleTest {
       autoStartEnabled = true,
       hasNotificationPermission = true,
       sessionManager = sessionManager,
+      sdkInt = 34,
       startForegroundService = { bootStarts += 1 },
     )
     ServerBootStarter.handleBootCompleted(
       autoStartEnabled = true,
       hasNotificationPermission = true,
       sessionManager = sessionManager,
+      sdkInt = 34,
       startForegroundService = { bootStarts += 1 },
     )
     assertEquals(1, bootStarts)
@@ -243,6 +248,34 @@ class DesktopConnectionLifecycleTest {
     assertEquals(DesktopConnectionPhase.WAITING_FOR_DESKTOP, sessionManager.connectionStatus.value.phase)
     assertFalse(sessionManager.validateAuthorizationHeader("Bearer old-desk-token"))
     assertFalse(sessionManager.requestHandshakeReconnect(nowMs = 10_500L))
+  }
+
+  @Test
+  fun android15AndLaterSkipBootStartAndAllowManualStart(): Unit = runBlocking {
+    for (sdkInt in listOf(35, 37)) {
+      val sessionManager = ServerSessionManager()
+      ServerBootStarter.handleBootCompleted(
+        autoStartEnabled = true,
+        hasNotificationPermission = true,
+        sessionManager = sessionManager,
+        sdkInt = sdkInt,
+        startForegroundService = { error("Android $sdkInt should not attempt a boot start") },
+      )
+      assertEquals(DesktopConnectionPhase.STOPPED, sessionManager.connectionStatus.value.phase)
+
+      var manualStarts = 0
+      val vm = DesktopConnectionViewModel(newFakeContext(), sessionManager).apply {
+        watchdogScopeOverride = this@runBlocking
+        startTimeoutMs = 50L
+        hasNotificationPermissionFn = { true }
+        startForegroundServiceFn = { manualStarts += 1 }
+      }
+      vm.startDesktopConnection()
+      assertEquals(1, manualStarts)
+      assertEquals(DesktopConnectionPhase.STARTING, vm.connectionStatus.value.phase)
+      sessionManager.markServiceRunning()
+      assertEquals(DesktopConnectionPhase.WAITING_FOR_DESKTOP, vm.connectionStatus.value.phase)
+    }
   }
 
   @Test

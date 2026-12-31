@@ -31,6 +31,10 @@ import dagger.hilt.components.SingletonComponent
 
 private const val TAG = "AGServerBootStarter"
 
+// EdgeLink targets API 35 or higher, so dataSync cannot start from BOOT_COMPLETED on Android 15+.
+internal fun supportsServerBootAutoStart(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+  sdkInt < Build.VERSION_CODES.VANILLA_ICE_CREAM
+
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface ServerBootEntryPoint {
@@ -69,9 +73,14 @@ object ServerBootStarter {
     autoStartEnabled: Boolean,
     hasNotificationPermission: Boolean,
     sessionManager: ServerSessionManager,
+    sdkInt: Int = Build.VERSION.SDK_INT,
     startForegroundService: () -> Unit,
   ) {
     if (!autoStartEnabled) return
+    if (!supportsServerBootAutoStart(sdkInt)) {
+      safeLogI("Skipping desktop server boot auto-start on Android 15 or later")
+      return
+    }
     if (!hasNotificationPermission) {
       safeLogW("Skipping desktop server boot auto-start: POST_NOTIFICATIONS not granted")
       sessionManager.markServiceStartFailed(

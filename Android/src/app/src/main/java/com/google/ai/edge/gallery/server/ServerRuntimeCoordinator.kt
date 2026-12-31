@@ -548,9 +548,17 @@ internal constructor(
     activeTurnRef.get()?.let { interruptTurn(it) }
     scope.launch {
       try {
-        unloadModelInternal()
+        unloadAfterShutdown()
       } catch (t: Throwable) {
         safeLogWarn("Error unloading active model during async shutdown: ${t.message}")
+      }
+    }
+  }
+
+  private suspend fun unloadAfterShutdown() {
+    runtimeMutex.withLock {
+      if (!serviceActive.get() && recordRef.get().model != null) {
+        performUnloadActiveModelLocked()
       }
     }
   }
@@ -614,7 +622,6 @@ internal constructor(
   }
 
   suspend fun loadModel(modelKey: String, request: LoadModelRequest): LoadModelOutcome {
-    serviceActive.set(true)
     return scope.async {
       loadModelSerialized(modelKey, request)
     }.await()
@@ -631,6 +638,9 @@ internal constructor(
     request: LoadModelRequest,
   ): LoadModelOutcome =
     runtimeMutex.withLock {
+      if (!serviceActive.get()) {
+        return@withLock LoadModelOutcome.Conflict("Server service is shutting down.")
+      }
       val orphanedInit = activeInitRef.get()
       if (orphanedInit != null && orphanedInit.deferred.isActive) {
         return@withLock LoadModelOutcome.Conflict(
@@ -1945,7 +1955,7 @@ internal constructor(
         if (!serviceActive.get()) {
           scope.launch {
             try {
-              unloadModelInternal()
+              unloadAfterShutdown()
             } catch (t: Throwable) {
               safeLogWarn("Error completing deferred shutdown unload: ${t.message}")
             }

@@ -23,9 +23,29 @@ import org.junit.Test
 
 class ServerServiceSecurityTest {
   @Test
+  fun timeoutRequestsStopAndTeardownClearsPairingForManualRestart() {
+    val sessions = ServerSessionManager()
+    sessions.markServiceRunning()
+    sessions.onUsbConnected()
+    sessions.onPairingAllowed("active-token")
+    var stopCalls = 0
+
+    stopTimedOutServer(sessions) { stopCalls += 1 }
+    assertEquals(1, stopCalls)
+    sessions.markServiceStopped()
+    assertFalse(sessions.validateAuthorizationHeader("Bearer active-token"))
+    assertEquals(PairingState.WaitingForUsb, sessions.pairingState.value)
+    assertEquals(DesktopConnectionPhase.ERROR, sessions.connectionStatus.value.phase)
+    assertTrue(sessions.connectionStatus.value.errorMessage.orEmpty().contains("Start Desktop Connection"))
+    assertTrue(sessions.markServiceStarting())
+    assertEquals(DesktopConnectionPhase.STARTING, sessions.connectionStatus.value.phase)
+  }
+
+  @Test
   fun validatesAllowedServerServiceIntentActions() {
     assertTrue(isAllowedServerServiceAction(null))
     assertTrue(isAllowedServerServiceAction(ServerService.ACTION_START))
+    assertTrue(isAllowedServerServiceAction("com.google.ai.edge.gallery.server.START"))
     assertFalse(isAllowedServerServiceAction(""))
     assertFalse(isAllowedServerServiceAction("com.example.UNEXPECTED_ACTION"))
   }

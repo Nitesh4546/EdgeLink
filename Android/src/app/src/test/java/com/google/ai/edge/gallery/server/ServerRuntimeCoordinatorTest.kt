@@ -488,6 +488,25 @@ class ServerRuntimeCoordinatorTest {
   }
 
   @Test
+  fun stoppedServerRejectsQueuedLoadsUntilRestart(): Unit = runBlocking {
+    val model = sampleModel("ModelA")
+    val adapter = FakeAdapter(mapOf(model.name to CatalogModelEntry(model, listOf(BuiltInTaskId.LLM_CHAT))))
+    val coordinator = ServerRuntimeCoordinator(adapter = adapter)
+    assertTrue(coordinator.loadModel(model.name, LoadModelRequest()) is LoadModelOutcome.Success)
+
+    coordinator.requestShutdown()
+    assertTrue(coordinator.loadModel(model.name, LoadModelRequest()) is LoadModelOutcome.Conflict)
+    withTimeout(5_000L) { coordinator.stateFlow.first { it == RuntimeLifecycleState.IDLE } }
+    assertNull(model.instance)
+    assertNull(adapter.currentBusyModel)
+    assertEquals(1, adapter.cleanUpCount)
+
+    coordinator.start()
+    assertTrue(coordinator.loadModel(model.name, LoadModelRequest()) is LoadModelOutcome.Success)
+    assertEquals(2, adapter.initChatCount)
+  }
+
+  @Test
   fun maxTokensIsClampedToRecommendedMaximumAndValidatesMinimum() = runBlocking {
     val modelA = sampleModel("ModelA")
     val adapter =

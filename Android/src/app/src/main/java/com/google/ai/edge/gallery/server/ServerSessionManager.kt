@@ -133,7 +133,7 @@ class ServerSessionManager @Inject constructor() {
 
   fun markServiceStopped() {
     synchronized(stateLock) {
-      handshakeErrorMessage = null
+      clearUsbStateLocked()
       if (serviceLifecycle != ServiceLifecycle.ERROR) {
         serviceLifecycle = ServiceLifecycle.STOPPED
         startupErrorMessage = null
@@ -216,13 +216,17 @@ class ServerSessionManager @Inject constructor() {
 
   fun onUsbDisconnected() {
     synchronized(stateLock) {
-      isUsbConnected = false
-      sessionTokenRef.set(null)
-      currentPairingCodeRef.set(null)
-      handshakeErrorMessage = null
-      _pairingState.value = PairingState.WaitingForUsb
+      clearUsbStateLocked()
       publishConnectionStatusLocked()
     }
+  }
+
+  private fun clearUsbStateLocked() {
+    isUsbConnected = false
+    sessionTokenRef.set(null)
+    currentPairingCodeRef.set(null)
+    handshakeErrorMessage = null
+    _pairingState.value = PairingState.WaitingForUsb
   }
 
   fun clearSession() {
