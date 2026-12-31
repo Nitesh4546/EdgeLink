@@ -36,6 +36,16 @@ data class ServerChatSection(
   val chats: List<ChatSummaryDto>,
 )
 
+internal fun filterServerChats(chats: List<ChatSummaryDto>, query: String): List<ChatSummaryDto> {
+  val normalizedQuery = query.trim().lowercase()
+  if (normalizedQuery.isEmpty()) return chats
+  return chats.filter { chat ->
+    chat.title.lowercase().contains(normalizedQuery) ||
+      chat.lastMessagePreview.lowercase().contains(normalizedQuery) ||
+      chat.modelId.lowercase().contains(normalizedQuery)
+  }
+}
+
 fun groupServerChatsByDay(
   chats: List<ChatSummaryDto>,
   nowMs: Long = System.currentTimeMillis(),
@@ -86,7 +96,7 @@ constructor(
   private val chatHistoryStore: ServerChatHistoryStore,
 ) : ViewModel() {
 
-  val chats: StateFlow<List<ChatSummaryDto>> = chatHistoryStore.recentChats
+  val chats: StateFlow<List<ChatSummaryDto>> = chatHistoryStore.chatSummaries
 
   private val _selectedChat = MutableStateFlow<ChatDetailResponse?>(null)
   val selectedChat: StateFlow<ChatDetailResponse?> = _selectedChat.asStateFlow()
@@ -96,7 +106,6 @@ constructor(
 
   fun refresh() {
     viewModelScope.launch {
-      chatHistoryStore.listChats(limit = 200, offset = 0)
       _selectedChat.value?.chat?.id?.let { openId ->
         _selectedChat.value = chatHistoryStore.getChat(openId)
       }

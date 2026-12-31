@@ -68,6 +68,9 @@ internal constructor(
   private val _recentChats = MutableStateFlow<List<ChatSummaryDto>>(emptyList())
   val recentChats: StateFlow<List<ChatSummaryDto>> = _recentChats.asStateFlow()
 
+  private val _chatSummaries = MutableStateFlow<List<ChatSummaryDto>>(emptyList())
+  val chatSummaries: StateFlow<List<ChatSummaryDto>> = _chatSummaries.asStateFlow()
+
   init {
     refreshSnapshotUnlocked()
   }
@@ -322,7 +325,9 @@ internal constructor(
   }
 
   private fun refreshSnapshotUnlocked() {
-    _recentChats.value = readAllSortedUnlocked().take(20).map { it.toSummary() }
+    val summaries = readAllSortedUnlocked().map { it.toSummary() }
+    _recentChats.value = summaries.take(20)
+    _chatSummaries.value = summaries
   }
 
   private fun readChatFileUnlocked(id: String): StoredChatFile? {

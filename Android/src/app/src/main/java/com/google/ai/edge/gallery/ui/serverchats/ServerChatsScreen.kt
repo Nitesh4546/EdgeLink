@@ -131,19 +131,7 @@ fun ServerChatsScreen(
     viewModel.closeDetail()
   }
 
-  val filteredChats =
-    remember(chats, searchQuery) {
-      val q = searchQuery.trim().lowercase()
-      if (q.isEmpty()) {
-        chats
-      } else {
-        chats.filter {
-          it.title.lowercase().contains(q) ||
-            it.lastMessagePreview.lowercase().contains(q) ||
-            it.modelId.lowercase().contains(q)
-        }
-      }
-    }
+  val filteredChats = remember(chats, searchQuery) { filterServerChats(chats, searchQuery) }
   val sections = remember(filteredChats) { groupServerChatsByDay(filteredChats) }
 
   Scaffold(
