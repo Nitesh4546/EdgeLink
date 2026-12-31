@@ -47,6 +47,7 @@ pub struct RuntimeState {
 pub struct SharedState {
     pub trust_store: TrustStore,
     pub chat_history: ChatHistoryCache,
+    pub chat_sync_lock: Mutex<()>,
     pub http_client: reqwest::Client,
     pub long_http_client: reqwest::Client,
     pub sse_client: reqwest::Client,
@@ -89,6 +90,7 @@ impl SharedState {
         Self {
             trust_store: TrustStore::load(config_dir),
             chat_history: ChatHistoryCache::load(data_dir),
+            chat_sync_lock: Mutex::new(()),
             http_client,
             long_http_client,
             sse_client,

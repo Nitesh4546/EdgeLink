@@ -145,15 +145,6 @@ impl ChatHistoryCache {
         guard.pending_deletions.clone()
     }
 
-    pub fn mark_deletion_synced(&self, chat_id: &str) {
-        let mut guard = self.data.lock().expect("chat cache mutex poisoned");
-        let before = guard.pending_deletions.len();
-        guard.pending_deletions.retain(|id| id != chat_id);
-        if guard.pending_deletions.len() != before {
-            let _ = self.write_to_disk(&guard);
-        }
-    }
-
     pub fn unsynced_details(&self) -> Vec<ChatDetailResponse> {
         let guard = self.data.lock().expect("chat cache mutex poisoned");
         let pending_del: HashSet<&str> = guard.pending_deletions.iter().map(String::as_str).collect();
@@ -168,21 +159,19 @@ impl ChatHistoryCache {
             .collect()
     }
 
-    pub fn mark_synced(&self, chat_id: &str) {
-        let mut guard = self.data.lock().expect("chat cache mutex poisoned");
-        if let Some(existing) = guard.entries.iter_mut().find(|e| e.chat.id == chat_id) {
-            if !existing.synced_from_phone {
-                existing.synced_from_phone = true;
-                let _ = self.write_to_disk(&guard);
-            }
-        }
-    }
-
-    /// Reconciles cached chats against the authoritative phone list.
+    /// Reconciles cached chats against a complete phone list and acknowledges synced changes.
     /// - Phone wins on updatedAt / metadata conflicts.
     /// - Any previously phone-synced chat missing from `phone_chats` is removed locally.
-    pub fn apply_phone_list(&self, phone_chats: Vec<ChatSummary>) -> Vec<ChatSummary> {
+    pub fn apply_phone_list(
+        &self,
+        phone_chats: Vec<ChatSummary>,
+        synced_deletions: &HashSet<String>,
+        synced_uploads: &HashSet<String>,
+    ) -> Vec<ChatSummary> {
         let mut guard = self.data.lock().expect("chat cache mutex poisoned");
+        guard
+            .pending_deletions
+            .retain(|id| !synced_deletions.contains(id));
         let pending_set: HashSet<String> = guard.pending_deletions.iter().cloned().collect();
         let phone_by_id: HashMap<String, ChatSummary> = phone_chats
             .into_iter()
@@ -191,9 +180,10 @@ impl ChatHistoryCache {
             .collect();
 
         // Remove entries deleted on phone (synced earlier, now absent from phone list)
-        guard
-            .entries
-            .retain(|entry| !entry.synced_from_phone || phone_by_id.contains_key(&entry.chat.id));
+        guard.entries.retain(|entry| {
+            let id = &entry.chat.id;
+            phone_by_id.contains_key(id) || (!entry.synced_from_phone && !synced_uploads.contains(id))
+        });
 
         for (id, summary) in phone_by_id {
             let phone_record = ChatRecord {
@@ -553,19 +543,23 @@ mod tests {
         );
 
         // Phone sync returns c1 with newer updated_at & new title, and omits c2 (deleted on phone)
-        let merged = cache.apply_phone_list(vec![ChatSummary {
-            id: "c1".into(),
-            title: "Phone Authoritative Title".into(),
-            model_id: "Gemma3-1B-IT".into(),
-            task_id: "llm_chat".into(),
-            system_prompt: String::new(),
-            settings: ChatSettings::default(),
-            created_at: 100,
-            updated_at: 500,
-            pinned: true,
-            last_message_preview: "Hi back".into(),
-            message_count: 2,
-        }]);
+        let merged = cache.apply_phone_list(
+            vec![ChatSummary {
+                id: "c1".into(),
+                title: "Phone Authoritative Title".into(),
+                model_id: "Gemma3-1B-IT".into(),
+                task_id: "llm_chat".into(),
+                system_prompt: String::new(),
+                settings: ChatSettings::default(),
+                created_at: 100,
+                updated_at: 500,
+                pinned: true,
+                last_message_preview: "Hi back".into(),
+                message_count: 2,
+            }],
+            &HashSet::new(),
+            &HashSet::new(),
+        );
 
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].title, "Phone Authoritative Title");
@@ -606,7 +600,7 @@ mod tests {
         );
 
         // Phone sync returns before phone persisted the new chat -> must NOT drop it
-        let merged = cache.apply_phone_list(vec![]);
+        let merged = cache.apply_phone_list(vec![], &HashSet::new(), &HashSet::new());
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].id, "local-race-1");
         assert_eq!(merged[0].title, "What is Rust ownership?");
@@ -640,7 +634,7 @@ mod tests {
             .expect("cached chat should update locally");
         assert!(updated.pinned);
 
-        let summaries = cache.apply_phone_list(vec![]);
+        let summaries = cache.apply_phone_list(vec![], &HashSet::new(), &HashSet::new());
         assert_eq!(summaries.len(), 1);
         assert!(summaries[0].pinned);
 

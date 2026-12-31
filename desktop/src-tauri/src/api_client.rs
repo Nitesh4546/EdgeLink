@@ -10,6 +10,8 @@ use crate::state::SharedState;
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use std::collections::HashSet;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::AppHandle;
@@ -583,23 +585,84 @@ pub async fn unload_model_internal(
     res
 }
 
+const CHAT_PAGE_SIZE: usize = 200;
+const CHAT_SYNC_SESSION_CHANGED: &str = "Phone connection changed during chat history sync.";
+
+async fn fetch_all_chat_pages<F>(
+    mut fetch_page: impl FnMut(usize) -> F,
+) -> Result<Vec<ChatSummary>, String>
+where
+    F: Future<Output = Result<ChatListResponse, String>>,
+{
+    let mut chats = Vec::new();
+    let mut seen_ids = HashSet::new();
+    let mut total = None;
+    loop {
+        let offset = chats.len();
+        let page = fetch_page(offset).await?;
+        let next_offset = offset + page.chats.len();
+
+        // A shifting offset list or a page that makes no progress is unsafe for deletion checks.
+        if page.offset != offset
+            || page.total != *total.get_or_insert(page.total)
+            || next_offset > page.total
+            || page.has_more != (next_offset < page.total)
+            || (page.has_more && page.chats.is_empty())
+            || page
+                .chats
+                .iter()
+                .any(|chat| !seen_ids.insert(chat.id.clone()))
+        {
+            return Err(
+                "Phone chat history changed during sync or returned an incomplete page.".to_string(),
+            );
+        }
+
+        chats.extend(page.chats);
+        if !page.has_more {
+            return Ok(chats);
+        }
+    }
+}
+
+async fn chat_sync_request<T, B>(
+    state: &Arc<SharedState>,
+    app: &AppHandle,
+    token: &str,
+    method: Method,
+    path: &str,
+    body: Option<&B>,
+) -> Result<T, String>
+where
+    T: DeserializeOwned,
+    B: Serialize + ?Sized,
+{
+    if state.inner.lock().await.session_token.as_deref() != Some(token) {
+        return Err(CHAT_SYNC_SESSION_CHANGED.to_string());
+    }
+    authed_json_with_token(&state.http_client, state, app, token, method, path, body, false).await
+}
+
 pub async fn sync_chats_internal(
     state: &Arc<SharedState>,
     app: &AppHandle,
 ) -> Result<Vec<ChatSummary>, String> {
-    let pending = state.chat_history.pending_deletions();
-    for chat_id in pending {
+    let _sync_guard = state.chat_sync_lock.lock().await;
+    let token = ensure_session_token(state, app).await?;
+    let mut synced_deletions = HashSet::new();
+    for chat_id in state.chat_history.pending_deletions() {
         let encoded = percent_encode_path_segment(&chat_id);
         let path = format!("/api/chats/{encoded}");
-        match authed_json::<DeleteChatResponse, ()>(state, app, Method::DELETE, &path, None, false).await {
-            Ok(_) => state.chat_history.mark_deletion_synced(&chat_id),
-            Err(err) if err.contains("HTTP 404") => state.chat_history.mark_deletion_synced(&chat_id),
-            Err(_) => {}
+        let result =
+            chat_sync_request::<DeleteChatResponse, ()>(state, app, &token, Method::DELETE, &path, None)
+                .await;
+        if result.is_ok() || result.is_err_and(|err| err.contains("HTTP 404")) {
+            synced_deletions.insert(chat_id);
         }
     }
 
-    let unsynced = state.chat_history.unsynced_details();
-    for detail in unsynced {
+    let mut synced_uploads = HashSet::new();
+    for detail in state.chat_history.unsynced_details() {
         let chat_id = detail.chat.id.clone();
         let req = CreateChatRequest {
             id: Some(detail.chat.id),
@@ -613,25 +676,39 @@ pub async fn sync_chats_internal(
             updated_at: Some(detail.chat.updated_at),
             messages: detail.messages,
         };
-        if authed_json::<ChatDetailResponse, _>(state, app, Method::POST, "/api/chats", Some(&req), false)
-            .await
-            .is_ok()
+        if chat_sync_request::<ChatDetailResponse, _>(
+            state,
+            app,
+            &token,
+            Method::POST,
+            "/api/chats",
+            Some(&req),
+        )
+        .await
+        .is_ok()
         {
-            state.chat_history.mark_synced(&chat_id);
+            synced_uploads.insert(chat_id);
         }
     }
 
-    let list: ChatListResponse = authed_json::<ChatListResponse, ()>(
-        state,
-        app,
-        Method::GET,
-        "/api/chats?limit=200&offset=0",
-        None,
-        false,
-    )
+    let chats = fetch_all_chat_pages(|offset| {
+        let token = &token;
+        async move {
+            let path = format!("/api/chats?limit={CHAT_PAGE_SIZE}&offset={offset}");
+            chat_sync_request::<ChatListResponse, ()>(state, app, token, Method::GET, &path, None)
+                .await
+        }
+    })
     .await?;
 
-    Ok(state.chat_history.apply_phone_list(list.chats))
+    // Keep local acknowledgments and deletion reconciliation together after the final page.
+    let session = state.inner.lock().await;
+    if session.session_token.as_deref() != Some(token.as_str()) {
+        return Err(CHAT_SYNC_SESSION_CHANGED.to_string());
+    }
+    Ok(state
+        .chat_history
+        .apply_phone_list(chats, &synced_deletions, &synced_uploads))
 }
 
 pub async fn get_chat_detail_internal(
@@ -828,6 +905,118 @@ pub async fn search_chats_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat_history::ChatHistoryCache;
+    use crate::models::ChatSettings;
+    use std::{fs, future::ready};
+
+    fn chat_summary(index: usize) -> ChatSummary {
+        ChatSummary {
+            id: format!("chat-{index}"),
+            title: format!("Chat {index}"),
+            model_id: "model".into(),
+            task_id: "llm_chat".into(),
+            system_prompt: String::new(),
+            settings: ChatSettings::default(),
+            created_at: index as u64,
+            updated_at: index as u64,
+            pinned: false,
+            last_message_preview: String::new(),
+            message_count: 0,
+        }
+    }
+
+    fn chat_page(chats: &[ChatSummary], offset: usize) -> ChatListResponse {
+        let end = (offset + CHAT_PAGE_SIZE).min(chats.len());
+        ChatListResponse {
+            chats: chats[offset..end].to_vec(),
+            total: chats.len(),
+            limit: CHAT_PAGE_SIZE,
+            offset,
+            has_more: end < chats.len(),
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupted_history_sync_keeps_cache_until_all_pages_arrive() {
+        let dir = std::env::temp_dir().join(format!(
+            "edgelink-chat-pagination-{:016x}",
+            rand::random::<u64>()
+        ));
+        let cache = ChatHistoryCache::load(dir.clone());
+        let previous: Vec<_> = (0..255).rev().map(chat_summary).collect();
+        cache.apply_phone_list(previous.clone(), &HashSet::new(), &HashSet::new());
+        cache.remove_chat("chat-2", true);
+        cache.upsert_chat_start(
+            "chat-255",
+            "model",
+            "llm_chat",
+            "",
+            ChatSettings::default(),
+            "Local chat",
+        );
+        let cache_file = dir.join("chat_history_cache.json");
+        let before = fs::read(&cache_file).unwrap();
+
+        let phone: Vec<_> = std::iter::once(chat_summary(255))
+            .chain(
+                previous
+                    .into_iter()
+                    .filter(|chat| chat.id != "chat-1" && chat.id != "chat-2"),
+            )
+            .collect();
+        let synced_deletions = HashSet::from(["chat-2".to_owned()]);
+        let synced_uploads = HashSet::from(["chat-255".to_owned()]);
+        let mut offsets = Vec::new();
+        let interrupted = fetch_all_chat_pages(|offset| {
+            offsets.push(offset);
+            ready(if offset == 0 {
+                Ok(chat_page(&phone, offset))
+            } else {
+                Err("USB disconnected".to_string())
+            })
+        })
+        .await
+        .map(|chats| cache.apply_phone_list(chats, &synced_deletions, &synced_uploads));
+        assert_eq!(interrupted.unwrap_err(), "USB disconnected");
+        assert_eq!(offsets, [0, 200]);
+        assert_eq!(fs::read(&cache_file).unwrap(), before);
+        assert_eq!(cache.list_summaries().len(), 255);
+        assert!(cache.get_detail("chat-1").is_some());
+        assert_eq!(cache.pending_deletions(), ["chat-2"]);
+        assert_eq!(cache.unsynced_details()[0].chat.id, "chat-255");
+
+        offsets.clear();
+        let chats = fetch_all_chat_pages(|offset| {
+            offsets.push(offset);
+            ready(Ok(chat_page(&phone, offset)))
+        })
+        .await
+        .unwrap();
+        let merged = cache.apply_phone_list(chats, &synced_deletions, &synced_uploads);
+        assert_eq!(offsets, [0, 200]);
+        assert_eq!(merged.len(), 254);
+        let reloaded = ChatHistoryCache::load(dir.clone());
+        assert!(reloaded.get_detail("chat-0").is_some());
+        assert!(reloaded.get_detail("chat-1").is_none());
+        assert!(reloaded.get_detail("chat-2").is_none());
+        assert!(reloaded.pending_deletions().is_empty());
+        assert!(reloaded.unsynced_details().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn overlapping_history_pages_are_rejected() {
+        let phone: Vec<_> = (0..255).map(chat_summary).collect();
+        let result = fetch_all_chat_pages(|offset| {
+            let mut page = chat_page(&phone, offset);
+            if offset > 0 {
+                page.chats[0] = phone[offset - 1].clone();
+            }
+            ready(Ok(page))
+        })
+        .await;
+        assert!(result.is_err());
+    }
 
     #[test]
     fn encodes_model_name_path_segments() {
