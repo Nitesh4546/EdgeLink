@@ -1,6 +1,6 @@
 [package]
 name = "edgelink-desktop"
-version = "0.1.0"
+version = "1.0.0"
 description = "Desktop client for EdgeLink over USB ADB"
 authors = ["EdgeLink"]
 edition = "2021"

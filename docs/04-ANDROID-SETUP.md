@@ -1,5 +1,7 @@
 # 04 — Android Setup (`com.edgelink.app`)
 
+The stable release uses version name **1.0.0** and version code **55**, advancing the previous code 54. Upgrades also require the same signing identity.
+
 ## Required Environment
 - **Android SDK:** Install platform `android-37.0`, Build Tools 36.0.0, and Platform Tools for ADB. The app supports Android 12 and later. AGP 9.0.1 warns that its tested SDK range ends at 36.1.
 - **Gradle / AGP:** Use the Gradle 9.2.1 wrapper. The project uses AGP 9.0.1 and Kotlin 2.2.21. The first build of each variant needs access to Google Maven and Maven Central.

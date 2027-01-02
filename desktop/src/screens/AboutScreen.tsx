@@ -50,7 +50,7 @@ export const AboutScreen: React.FC = () => {
           <div>
             <h1 className="page-title" style={{ margin: 0 }}>EdgeLink</h1>
             <p className="muted" style={{ margin: "2px 0 0" }}>
-              Version 0.1.0 &bull; Run AI models on a spare phone, controlled from your laptop.
+              Version 1.0.0 &bull; Run AI models on a spare phone, controlled from your laptop.
             </p>
           </div>
         </div>

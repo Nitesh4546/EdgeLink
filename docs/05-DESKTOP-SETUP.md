@@ -1,5 +1,7 @@
 # 05 — Desktop Setup (`com.edgelink.desktop`)
 
+The stable desktop release is **1.0.0** for Linux x86-64.
+
 ## Prerequisites
 - **Node.js** 22.22.2+ within 22.x, 24.15.0+ within 24.x, or 26+, with `npm`
 - **Rust** 1.92+ (`rustc`, `cargo`) on Linux for the locked dependency set

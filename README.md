@@ -1,5 +1,7 @@
 # EdgeLink
 
+Version **1.0.0**. See [release notes](docs/13-RELEASE-1.0.0.md).
+
 Run AI models on a spare phone, controlled from your laptop.
 
 EdgeLink pairs an on-device Android inference server (`com.edgelink.app`) with a lightweight Tauri desktop client (`com.edgelink.desktop`) over USB ADB. Models run locally on your Android device via LiteRT-LM and MediaPipe, with zero cloud telemetry or external analytics.

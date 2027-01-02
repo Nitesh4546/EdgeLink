@@ -1,5 +1,7 @@
 # EdgeLink Desktop
 
+Version **1.0.0**. See [release notes](../docs/13-RELEASE-1.0.0.md).
+
 Desktop client for **EdgeLink**, built with Tauri (Rust) and React + TypeScript. Connects over USB ADB to the EdgeLink Android app (`com.edgelink.app`) running on your phone.
 
 ## Prerequisites
